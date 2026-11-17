@@ -42,6 +42,26 @@ Die Werkzeuge wählt das Sprachmodell selbst anhand dessen, was du sagst. Es gib
 - **Darstellung:** Am besten Fenstermodus oder „Randloses Fenster“. Im exklusiven Vollbild zeigt Windows das NOVA-Banner eventuell nicht an, und „Hey NOVA“ hört im Vollbild nur zu, wenn das in den Spracheinstellungen erlaubt ist. Die eigene Maus oder Tastatur stoppt immer.
 - **Andere Spiele:** Die Architektur (`control/`) ist dafür vorbereitet, jedes Spiel braucht aber ein eigenes Profil und eine Prüfung seiner Regeln. Das ist nicht in 1.13.
 
+## Minecraft mit NOVA Bridge und Baritone (ab 1.13.1)
+
+Die Steuerung über Screenshots ist für Aufträge wie „fäll alle Bäume hier“ zu langsam und zu ungenau. Deshalb gibt es die NOVA Bridge.
+
+```
+NOVA (agent: minecraft-Werkzeug)
+  │  TCP 127.0.0.1, zufälliger Port, zufälliger Schlüssel (config/nova-bridge.json im Spielordner)
+  ▼
+NOVA Bridge (eigener Fabric-Mod, tools/nova-minecraft-bridge)
+  ├─ liest: Position, Leben, Hunger, Inventar, Server, Bäume in den geladenen Chunks
+  └─ steuert: Baritone (Open-Source-Bot, LGPL-3.0): mine, goto, follow, farm, stop
+```
+
+- **Bäume statt Häuser:** Die Bridge sucht im Umkreis (höchstens 48 Blöcke) alle Stämme (Block-Tag `#minecraft:logs`, also auch Bäume aus Mods) und fasst sie zu Gruppen zusammen. Nur Gruppen, die Blätter berühren, zählen als Baum. Stämme ohne Blätter (verbaut) meldet NOVA als Warnung. Baritone baut nach Holzart und Anzahl ab, nicht nach einzelnen Positionen. Steht ein Haus aus derselben Holzart in der Nähe, kann es deshalb mit erwischt werden; NOVA sagt das vorher.
+- **Ein Auftrag:** NOVA holt Minecraft nach vorne, schließt das Pausenmenü und gibt Baritone den Auftrag. Dann schaut sie jede Sekunde nach: Fortschritt (eingesammelte Stämme), Leben, Ende. Nach 4 Minuten meldet sie den Zwischenstand und schaut weiter. Am Ende des NOVA-Auftrags wird Baritone immer gestoppt.
+- **Stoppen:** eigene Maus oder Taste, „Stopp“, Leben ≤ 6 oder 8 Punkte verloren, Tod, Zeitlimit.
+- **Server:** Bewegen nur im Einzelspieler (auch im LAN geöffnet) und auf Servern, die in Einstellungen → Steuerung erlaubt sind. Lesen geht überall.
+- **Installation:** Einstellungen → Steuerung zeigt alle gefundenen Profile (Minecraft Launcher, Modrinth App, Prism, CurseForge). „Installieren“ legt die passende Bridge (in NOVA eingebaut) und die offizielle Baritone-Version von GitHub in den Mods-Ordner; Baritone wird gegen eine feste SHA-256-Prüfsumme geprüft. Danach Minecraft neu starten.
+- **Unterstützt:** Fabric, Minecraft 1.21.1 (Baritone 1.11.3) und 1.21.11 (Baritone 1.17.0). Neue Versionen: in `tools/nova-minecraft-bridge/build.gradle` und `control/bridge.rs` eintragen, dann `node scripts/build-minecraft-bridge.mjs` (braucht JDK 21).
+
 ## Getestet
 
 - Unit-Tests: Koordinaten-Umrechnung über mehrere Monitore, Overlay-Layout, Erkennen von Nutzereingaben, Minecraft-Einstellungen, Winkel und Zielen, Schritt-Grenzen.

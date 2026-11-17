@@ -178,6 +178,8 @@ fn main() {
         "control_status",
         "control_configure",
         "control_stop",
+        "minecraft_install",
+        "control_allow_server",
         "guide_ready",
         "remote_configure",
         "remote_wol_check",

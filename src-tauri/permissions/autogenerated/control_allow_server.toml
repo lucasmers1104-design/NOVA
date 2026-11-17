@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-control-allow-server"
+description = "Enables the control_allow_server command without any pre-configured scope."
+commands.allow = ["control_allow_server"]
+
+[[permission]]
+identifier = "deny-control-allow-server"
+description = "Denies the control_allow_server command without any pre-configured scope."
+commands.deny = ["control_allow_server"]

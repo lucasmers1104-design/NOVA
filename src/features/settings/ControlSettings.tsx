@@ -1,24 +1,61 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Gamepad2, Hand, MousePointerClick, Octagon } from "lucide-react";
+import { Blocks, Gamepad2, Hand, MousePointerClick, Octagon, ServerCog } from "lucide-react";
 import { SettingCard, SettingLine, SliderRow } from "@/components/settings-kit";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
-import { notifyError } from "@/features/notifications/store";
+import { notify, notifyError } from "@/features/notifications/store";
 import { callNative, isDesktop } from "@/lib/native";
 import { PrivacyNote, SettingsNotice, SettingsSection } from "./SettingsLayout";
 
 /** Mirrors `ControlView` in src-tauri/src/control/mod.rs. */
 export interface ControlView {
-  prefs: { games: boolean; gameMinutes: number };
+  prefs: { games: boolean; gameMinutes: number; allowedServers: string[] };
   minecraft: { installed: boolean; running: boolean; sensitivity: number; fov: number; notes: string };
   inControl: boolean;
+  profiles: MinecraftProfile[];
+  bridge: { connected: boolean; inWorld: boolean; server: string | null; baritone: boolean; allowed: boolean; error: string | null } | null;
+}
+
+/** Mirrors `bridge::Profile`. */
+export interface MinecraftProfile {
+  name: string;
+  launcher: string;
+  dir: string;
+  minecraft: string | null;
+  fabric: boolean;
+  bridge: boolean;
+  baritone: boolean;
+  running: boolean;
+  supported: boolean;
+}
+
+/** What a profile needs before NOVA Bridge works in it. */
+export function profileLine(profile: MinecraftProfile): string {
+  const version = profile.minecraft ? `Minecraft ${profile.minecraft}` : "Version unbekannt";
+  const parts = [`${profile.launcher} · ${version}${profile.fabric ? " · Fabric" : ""}`];
+  if (profile.running) parts.push("läuft gerade");
+  if (!profile.fabric) parts.push("ohne Fabric: NOVA Bridge braucht ein Fabric-Profil");
+  else if (!profile.supported) parts.push(`Minecraft ${profile.minecraft ?? "?"} wird noch nicht unterstützt (1.21.1 und 1.21.11)`);
+  else if (profile.bridge && profile.baritone) parts.push("NOVA Bridge und Baritone installiert");
+  else if (profile.bridge) parts.push("NOVA Bridge installiert, Baritone fehlt");
+  return parts.join(" · ");
+}
+
+/** The running game's bridge in words. */
+export function bridgeLine(bridge: ControlView["bridge"]): string {
+  if (!bridge) return "Minecraft läuft gerade nicht.";
+  if (!bridge.connected) return "Minecraft läuft, aber NOVA Bridge antwortet nicht. Installieren und Minecraft neu starten.";
+  if (!bridge.inWorld) return "NOVA Bridge ist verbunden. Sobald du in einer Welt bist, kann NOVA loslegen.";
+  const where = bridge.server === "singleplayer" ? "Einzelspieler" : `Server ${bridge.server}`;
+  if (!bridge.baritone) return `Verbunden (${where}), aber Baritone fehlt in diesem Profil.`;
+  return bridge.allowed ? `Verbunden (${where}). NOVA kann Bäume fällen, abbauen, laufen und folgen.` : `Verbunden (${where}). Hier liest NOVA nur: Bots sind auf fremden Servern meist verboten.`;
 }
 
 export const CONTROL_KEY = ["control"];
 
 /** One line about Minecraft as NOVA finds it. */
 export function minecraftLine(minecraft: ControlView["minecraft"]): string {
-  if (!minecraft.installed) return "Keine Minecraft-Einstellungen gefunden (Java Edition, %APPDATA%\\.minecraft). NOVA nimmt die Standardtasten an.";
+  if (!minecraft.installed) return "Keine Minecraft-Einstellungen gefunden. NOVA nimmt die Standardtasten an.";
   const sensitivity = Math.round(minecraft.sensitivity * 200);
   const parts = [`Empfindlichkeit ${sensitivity} %`, `Sichtfeld ${Math.round(minecraft.fov)}°`, minecraft.running ? "läuft gerade" : "nicht gestartet"];
   return `Java Edition gefunden: ${parts.join(" · ")}.${minecraft.notes ? ` ${minecraft.notes}.` : ""}`;
@@ -27,7 +64,20 @@ export function minecraftLine(minecraft: ControlView["minecraft"]): string {
 /** Settings → Steuerung: NOVA shows where to click, clicks for the user and plays Minecraft. */
 export function ControlSettings() {
   const client = useQueryClient();
-  const { data: view } = useQuery({ queryKey: CONTROL_KEY, queryFn: () => callNative<ControlView>("control_status"), enabled: isDesktop(), refetchInterval: 5_000 });
+  const { data: view } = useQuery({ queryKey: CONTROL_KEY, queryFn: () => callNative<ControlView>("control_status"), enabled: isDesktop(), refetchInterval: 10_000 });
+  const install = useMutation({
+    mutationFn: (dir: string) => callNative<string>("minecraft_install", { dir }),
+    onSuccess: (said) => {
+      notify("NOVA Bridge installiert", { kind: "success", body: said, toast: true });
+      void client.invalidateQueries({ queryKey: CONTROL_KEY });
+    },
+    onError: (error) => notifyError("NOVA Bridge ließ sich nicht installieren", error),
+  });
+  const allowServer = useMutation({
+    mutationFn: ({ server, allowed }: { server: string; allowed: boolean }) => callNative<ControlView>("control_allow_server", { server, allowed }),
+    onSuccess: (data) => client.setQueryData(CONTROL_KEY, data),
+    onError: (error) => notifyError("Das ließ sich nicht speichern", error),
+  });
   const configure = useMutation({
     mutationFn: (update: { games?: boolean; gameMinutes?: number }) => callNative<ControlView>("control_configure", update),
     onSuccess: (data) => client.setQueryData(CONTROL_KEY, data),
@@ -96,6 +146,46 @@ export function ControlSettings() {
         />
         <SettingLine label="Minecraft" description={minecraftLine(view.minecraft)}>
           <Gamepad2 size={16} className="text-fg-subtle" aria-hidden />
+        </SettingLine>
+      </SettingCard>
+      <SettingCard
+        title="Minecraft mit NOVA Bridge"
+        icon={Blocks}
+        description="Damit weiß NOVA genau, wo Bäume und Blöcke sind, und Baritone (ein Open-Source-Bot) läuft, baut ab und sammelt ein: „Fäll alle Bäume in meinem Umkreis“, „Bau 20 Eisen ab“, „Folge Max“, „Ernte die Felder“. Braucht ein Fabric-Profil."
+      >
+        <SettingLine label="Verbindung" description={bridgeLine(view.bridge)}>
+          <Blocks size={16} className="text-fg-subtle" aria-hidden />
+        </SettingLine>
+        {view.profiles.length === 0 && <SettingLine label="Profile" description="NOVA findet keine Minecraft-Installation (Minecraft Launcher, Modrinth App, Prism, CurseForge).">{null}</SettingLine>}
+        {view.profiles.map((profile) => (
+          <SettingLine key={profile.dir} label={profile.name} description={profileLine(profile)}>
+            {profile.supported && !(profile.bridge && profile.baritone) ? (
+              <Button size="sm" variant="secondary" disabled={install.isPending} onClick={() => install.mutate(profile.dir)}>
+                {install.isPending && install.variables === profile.dir ? "Installiere …" : "Installieren"}
+              </Button>
+            ) : null}
+          </SettingLine>
+        ))}
+        <SettingLine
+          label="Erlaubte Server"
+          description={
+            view.prefs.allowedServers.length > 0
+              ? `Hier darf NOVA mit Baritone spielen: ${view.prefs.allowedServers.join(", ")}. Im Einzelspieler immer.`
+              : "Nur im Einzelspieler. Auf fremden Servern sind Bots meist verboten und Anti-Cheat sperrt dafür; erlaube nur deinen eigenen oder einen, auf dem es ausdrücklich okay ist."
+          }
+        >
+          <span className="flex flex-wrap justify-end gap-2">
+            {view.bridge?.connected && view.bridge.server && view.bridge.server !== "singleplayer" && !view.bridge.allowed && (
+              <Button size="sm" variant="secondary" icon={<ServerCog size={13} aria-hidden />} disabled={allowServer.isPending} onClick={() => allowServer.mutate({ server: view.bridge?.server ?? "", allowed: true })}>
+                {`${view.bridge.server} erlauben`}
+              </Button>
+            )}
+            {view.prefs.allowedServers.map((server) => (
+              <Button key={server} size="sm" variant="ghost" disabled={allowServer.isPending} onClick={() => allowServer.mutate({ server, allowed: false })}>
+                {`${server} entfernen`}
+              </Button>
+            ))}
+          </span>
         </SettingLine>
       </SettingCard>
       <PrivacyNote>

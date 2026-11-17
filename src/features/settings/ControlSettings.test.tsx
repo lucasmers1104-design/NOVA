@@ -3,12 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as native from "@/lib/native";
 import { renderWithQuery } from "@/test/render";
-import { ControlSettings, type ControlView, minecraftLine } from "./ControlSettings";
+import { bridgeLine, ControlSettings, type ControlView, type MinecraftProfile, minecraftLine, profileLine } from "./ControlSettings";
+
+const PROFILE: MinecraftProfile = { name: "ModTest", launcher: "Modrinth", dir: "C:\\mc\\ModTest", minecraft: "1.21.11", fabric: true, bridge: false, baritone: false, running: true, supported: true };
 
 const VIEW: ControlView = {
-  prefs: { games: false, gameMinutes: 10 },
+  prefs: { games: false, gameMinutes: 10, allowedServers: [] },
   minecraft: { installed: true, running: false, sensitivity: 0.5, fov: 70, notes: "" },
   inControl: false,
+  profiles: [PROFILE, { ...PROFILE, name: "Server", dir: "C:\\mc\\Server", minecraft: "26.3", supported: false, running: false }],
+  bridge: { connected: true, inWorld: true, server: "mc.friends.example", baritone: true, allowed: false, error: null },
 };
 
 describe("ControlSettings", () => {
@@ -39,6 +43,33 @@ describe("ControlSettings", () => {
     renderWithQuery(<ControlSettings />);
     await user.click(await screen.findByRole("button", { name: "Jetzt stoppen" }));
     expect(call).toHaveBeenCalledWith("control_stop");
+  });
+
+  it("installs NOVA Bridge into a supported profile only", async () => {
+    const user = userEvent.setup();
+    call.mockImplementation(async (command: string) => (command === "minecraft_install" ? "NOVA Bridge für Minecraft 1.21.11 installiert." : VIEW));
+    renderWithQuery(<ControlSettings />);
+    const buttons = await screen.findAllByRole("button", { name: "Installieren" });
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]!);
+    expect(call).toHaveBeenCalledWith("minecraft_install", { dir: PROFILE.dir });
+  });
+
+  it("allows the current server only when the user clicks it", async () => {
+    const user = userEvent.setup();
+    renderWithQuery(<ControlSettings />);
+    await user.click(await screen.findByRole("button", { name: "mc.friends.example erlauben" }));
+    expect(call).toHaveBeenCalledWith("control_allow_server", { server: "mc.friends.example", allowed: true });
+  });
+
+  it("says what each profile and the bridge need", () => {
+    expect(profileLine(PROFILE)).toContain("läuft gerade");
+    expect(profileLine({ ...PROFILE, minecraft: "26.3", supported: false })).toContain("noch nicht unterstützt");
+    expect(profileLine({ ...PROFILE, fabric: false, supported: false })).toContain("ohne Fabric");
+    expect(bridgeLine(null)).toContain("läuft gerade nicht");
+    expect(bridgeLine({ connected: false, inWorld: false, server: null, baritone: false, allowed: false, error: "x" })).toContain("antwortet nicht");
+    expect(bridgeLine({ connected: true, inWorld: true, server: "singleplayer", baritone: true, allowed: true, error: null })).toContain("Bäume fällen");
+    expect(bridgeLine(VIEW.bridge)).toContain("liest NOVA nur");
   });
 
   it("describes Minecraft as found", () => {

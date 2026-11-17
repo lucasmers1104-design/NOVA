@@ -172,8 +172,10 @@ pub fn parse_options(text: Option<&str>) -> Options {
     Options { sensitivity: number("mouseSensitivity", 0.5).clamp(0.0, 1.0), fov: 70.0 + fov_setting * 40.0, invert_y: flag("invertYMouse", false), raw_input: flag("rawMouseInput", true), bindings, unknown, from_file: text.is_some() }
 }
 
+/// The running game's options.txt (Modrinth, Prism, CurseForge or the Minecraft Launcher),
+/// else the most recently used one. 1.13.0 only looked in .minecraft, which Modrinth doesn't use.
 pub fn options_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join(".minecraft").join("options.txt"))
+    super::bridge::options_file()
 }
 
 pub fn load_options() -> Options {

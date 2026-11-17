@@ -48,7 +48,7 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         // SECURITY: a shell from the phone is one stolen phone away from everything.
         PowerShell { .. } => Tier::Never,
         // Mouse, markers and games act on what is in front of the PC: only there.
-        ShowOnScreen { .. } | ClearMarks | Mouse { .. } | GameControl { .. } => Tier::Never,
+        ShowOnScreen { .. } | ClearMarks | Mouse { .. } | GameControl { .. } | Minecraft(_) => Tier::Never,
         // "Sag Bescheid, wenn …": only a notice. With a routine attached it would act by itself later.
         StartWatching { input, .. } => {
             if input["routine"].is_string() {

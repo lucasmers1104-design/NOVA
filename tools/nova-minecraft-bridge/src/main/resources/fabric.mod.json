@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "nova-bridge",
+  "version": "${version}",
+  "name": "NOVA Bridge",
+  "description": "Lets the NOVA desktop assistant on this PC see where trees and blocks are and drive Baritone (mine, go to, follow, farm, stop). Listens on 127.0.0.1 only, with a key only NOVA knows.",
+  "authors": ["NOVA"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.nova.bridge.NovaBridge"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "${mc}",
+    "java": ">=21"
+  },
+  "suggests": {
+    "baritone": "*"
+  }
+}

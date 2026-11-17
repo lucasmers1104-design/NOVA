@@ -11,6 +11,7 @@
 //!   only after the user allowed game control in Settings → Steuerung, only Minecraft,
 //!   and only for a limited time per request.
 
+pub mod bridge;
 pub mod input;
 pub mod minecraft;
 pub mod overlay;
@@ -42,12 +43,19 @@ pub struct ControlPrefs {
     pub games: bool,
     /// How long one request may control a game.
     pub game_minutes: u32,
+    /// Servers where NOVA may move the player with Baritone (singleplayer always).
+    pub allowed_servers: Vec<String>,
 }
 
 impl Default for ControlPrefs {
     fn default() -> Self {
-        ControlPrefs { games: false, game_minutes: 10 }
+        ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new() }
     }
+}
+
+fn save_prefs<R: Runtime>(app: &AppHandle<R>, next: &ControlPrefs) -> Result<(), String> {
+    let raw = serde_json::to_string(next).map_err(|e| e.to_string())?;
+    app.state::<Database>().with(|c| crate::storage::kv_set(c, PREFS_KEY, &raw))
 }
 
 pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> ControlPrefs {
@@ -56,6 +64,9 @@ pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> ControlPrefs {
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
+
+/// A Baritone job was started in this request (stopped when the request ends).
+static BRIDGE_JOB: Mutex<bool> = Mutex::new(false);
 
 /// When the current request started controlling a game.
 static GAME_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
@@ -80,6 +91,14 @@ pub fn turn_started() {
 
 /// The request is over: control goes back to the user.
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
+    // Baritone never goes on alone after NOVA's request ended.
+    if std::mem::take(&mut *lock(&BRIDGE_JOB)) {
+        std::thread::spawn(|| {
+            if let Ok(connection) = bridge::connect() {
+                let _ = bridge::call(&connection, "stop", serde_json::json!({}));
+            }
+        });
+    }
     input::release_all();
     input::end_takeover();
     *lock(&GAME_SINCE) = None;
@@ -343,6 +362,173 @@ pub fn game<R: Runtime>(app: &AppHandle<R>, steps: &[minecraft::Step], want_view
 }
 
 // ---------------------------------------------------------------------------
+// Minecraft with NOVA Bridge and Baritone (1.13.1)
+
+/// What the `minecraft` tool asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum McTask {
+    Status,
+    FindTrees { radius: i64 },
+    ChopTrees { radius: i64, max_trees: i64 },
+    Mine { blocks: Vec<String>, count: i64 },
+    Goto { x: i64, y: Option<i64>, z: i64 },
+    Follow { player: String },
+    Farm { radius: i64 },
+    /// Keep watching a job that is still running.
+    Wait,
+    Stop,
+}
+
+/// How long one tool call watches a Baritone job before it reports back (the job goes on).
+const WATCH_PER_CALL: Duration = Duration::from_secs(4 * 60);
+
+fn require_allowed<R: Runtime>(app: &AppHandle<R>, state: &Value) -> Result<(), String> {
+    if state["inWorld"].as_bool() != Some(true) {
+        return Err("The player isn't in a Minecraft world right now.".into());
+    }
+    let server = state["server"].as_str().unwrap_or("unknown");
+    if server_allowed(&prefs(app), server) {
+        Ok(())
+    } else {
+        Err(format!("NOVA doesn't move the player with Baritone on the server “{server}”: on other people's servers bots are usually forbidden and anti-cheat bans for them. Ask the user whether this is their own server or one where bots are allowed; only if they clearly say so, they allow it under Settings → Steuerung → Minecraft. Reading (status, find_trees) works anyway."))
+    }
+}
+
+/// Minecraft in front, without the pause menu, so Baritone can move.
+fn focus_game(connection: &bridge::Connection) {
+    if let Ok((hwnd, title, front)) = minecraft::find_window() {
+        if !front {
+            if let Some(info) = pc::windows().into_iter().find(|w| w.hwnd == hwnd) {
+                let _ = pc::window_action(&pc::Target { hwnd, pid: info.pid, label: format!("{title} (javaw)") }, pc::WindowVerb::Focus);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+    }
+    let _ = bridge::call(connection, "resume", serde_json::json!({}));
+}
+
+fn stop_job(connection: &bridge::Connection) {
+    let _ = bridge::call(connection, "stop", serde_json::json!({}));
+    *lock(&BRIDGE_JOB) = false;
+}
+
+/// "12 of 40 collected" for jobs that count something.
+fn progress(job: &Value) -> String {
+    if job["target"].as_i64().unwrap_or(0) > 0 {
+        format!("{} of {} collected", job["collected"], job["target"])
+    } else {
+        String::new()
+    }
+}
+
+/// Watches the running job until it is done, the user takes over, the player gets hurt,
+/// or the time is up; then says what happened.
+fn watch_job(connection: &bridge::Connection, started: Instant, limit: Duration) -> Result<String, String> {
+    let until = Instant::now() + WATCH_PER_CALL;
+    let first = bridge::call(connection, "state", serde_json::json!({}))?;
+    let start_health = first["health"].as_f64().unwrap_or(20.0);
+    let mut resumed_at = Instant::now();
+    loop {
+        if input::pause(Duration::from_millis(1000)).is_err() {
+            stop_job(connection);
+            return Err(input::check().err().unwrap_or_else(|| "Stopped.".into()));
+        }
+        let state = bridge::call(connection, "state", serde_json::json!({})).map_err(|e| format!("Lost NOVA Bridge: {e}"))?;
+        let job = &state["job"];
+        let health = state["health"].as_f64().unwrap_or(20.0);
+        if state["dead"].as_bool() == Some(true) || health <= 6.0 || start_health - health >= 8.0 {
+            stop_job(connection);
+            return Ok(format!("Stopped for safety: health is {health:.0}/20 (was {start_health:.0}). {}. Tell the user and ask before going on.", progress(job)));
+        }
+        if state["paused"].as_bool() == Some(true) && resumed_at.elapsed() > Duration::from_secs(5) {
+            focus_game(connection);
+            resumed_at = Instant::now();
+        }
+        let running = job["running"].as_bool().unwrap_or(false);
+        if !running && job["seconds"].as_i64().unwrap_or(0) >= 2 {
+            *lock(&BRIDGE_JOB) = false;
+            let p = progress(job);
+            return Ok(format!("Baritone is done after {} s.{} {}", job["seconds"], if p.is_empty() { String::new() } else { format!(" {p}.") }, bridge::describe_state(&state)));
+        }
+        if started.elapsed() > limit {
+            stop_job(connection);
+            return Ok(format!("Stopped at the time limit the user set ({} min). {}. Say how far it got.", limit.as_secs() / 60, progress(job)));
+        }
+        if Instant::now() > until {
+            let p = progress(job);
+            return Ok(format!("Still running ({} s so far{}). Call minecraft with wait to keep watching, or stop.", job["seconds"], if p.is_empty() { String::new() } else { format!(", {p}") }));
+        }
+    }
+}
+
+/// The `minecraft` tool: reads the game and gives Baritone its jobs through NOVA Bridge.
+pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<String, String> {
+    let prefs = prefs(app);
+    if !prefs.games {
+        return Err("Game control is off. The user can allow it under Settings → Steuerung → Spiele steuern. Tell them that.".into());
+    }
+    let connection = bridge::connect()?;
+    if *task == McTask::Stop {
+        bridge::call(&connection, "stop", serde_json::json!({}))?;
+        *lock(&BRIDGE_JOB) = false;
+        return Ok("Baritone stopped.".into());
+    }
+    let state = bridge::call(&connection, "state", serde_json::json!({}))?;
+    match task {
+        McTask::Status => return Ok(bridge::describe_state(&state)),
+        McTask::FindTrees { radius } => {
+            let scan = bridge::call(&connection, "scan", serde_json::json!({ "radius": radius }))?;
+            return Ok(bridge::describe_scan(&scan));
+        }
+        _ => {}
+    }
+    require_allowed(app, &state)?;
+    if state["baritone"]["installed"].as_bool() != Some(true) {
+        return Err("Baritone isn't installed in this Minecraft profile. The user can install it with NOVA Bridge under Settings → Steuerung (then restart Minecraft).".into());
+    }
+    let started = *lock(&GAME_SINCE).get_or_insert_with(Instant::now);
+    let limit = Duration::from_secs(prefs.game_minutes.clamp(1, 60) as u64 * 60);
+    if started.elapsed() > limit {
+        return Err(format!("NOVA has controlled the game for {} minutes in this request, the limit the user set. Say how far it got; they can ask again to go on.", prefs.game_minutes));
+    }
+    focus_game(&connection);
+    let begun = match task {
+        McTask::ChopTrees { radius, max_trees } => {
+            let answer = bridge::call(&connection, "chop", serde_json::json!({ "radius": radius, "maxTrees": max_trees }))?;
+            let ids = answer["ids"].as_array().map(|i| i.iter().filter_map(Value::as_str).map(|s| s.trim_start_matches("minecraft:")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            format!("Felling {} tree(s) with {} logs ({ids}).", answer["trees"], answer["logs"])
+        }
+        McTask::Mine { blocks, count } => {
+            bridge::call(&connection, "mine", serde_json::json!({ "blocks": blocks, "count": count }))?;
+            format!("Mining {count} of {}.", blocks.join(", "))
+        }
+        McTask::Goto { x, y, z } => {
+            bridge::call(&connection, "goto", serde_json::json!({ "x": x, "y": y, "z": z }))?;
+            format!("Going to x {x}{} z {z}.", y.map(|y| format!(" y {y}")).unwrap_or_default())
+        }
+        McTask::Follow { player } => {
+            bridge::call(&connection, "follow", serde_json::json!({ "player": player }))?;
+            format!("Following {player}.")
+        }
+        McTask::Farm { radius } => {
+            bridge::call(&connection, "farm", serde_json::json!({ "radius": radius }))?;
+            format!("Farming within {radius} blocks.")
+        }
+        McTask::Wait => {
+            if state["job"].is_null() {
+                return Ok(format!("No job is running. {}", bridge::describe_state(&state)));
+            }
+            "Watching the running job.".to_string()
+        }
+        McTask::Status | McTask::FindTrees { .. } | McTask::Stop => unreachable!("handled above"),
+    };
+    *lock(&BRIDGE_JOB) = true;
+    take_over(app);
+    let watched = watch_job(&connection, started, limit)?;
+    Ok(format!("{begun} {watched}"))
+}
+
+// ---------------------------------------------------------------------------
 // Commands (Settings → Steuerung)
 
 #[derive(Debug, Clone, Serialize)]
@@ -362,6 +548,44 @@ pub struct ControlView {
     pub prefs: ControlPrefs,
     pub minecraft: MinecraftInfo,
     pub in_control: bool,
+    /// Minecraft folders NOVA found, the running one first.
+    pub profiles: Vec<bridge::Profile>,
+    /// The bridge of the running game answers, and where it plays.
+    pub bridge: Option<BridgeInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeInfo {
+    pub connected: bool,
+    pub in_world: bool,
+    pub server: Option<String>,
+    pub baritone: bool,
+    pub allowed: bool,
+    pub error: Option<String>,
+}
+
+fn bridge_info(prefs: &ControlPrefs) -> Option<BridgeInfo> {
+    bridge::running_game_dir()?;
+    Some(match bridge::connect().and_then(|c| bridge::call(&c, "state", serde_json::json!({}))) {
+        Ok(state) => {
+            let server = state["server"].as_str().map(str::to_string);
+            BridgeInfo {
+                connected: true,
+                in_world: state["inWorld"].as_bool() == Some(true),
+                allowed: server.as_deref().is_some_and(|s| server_allowed(prefs, s)),
+                server,
+                baritone: state["baritone"]["installed"].as_bool() == Some(true),
+                error: None,
+            }
+        }
+        Err(error) => BridgeInfo { connected: false, in_world: false, server: None, baritone: false, allowed: false, error: Some(error) },
+    })
+}
+
+/// Singleplayer always; servers only when the user allowed them.
+pub fn server_allowed(prefs: &ControlPrefs, server: &str) -> bool {
+    server == "singleplayer" || prefs.allowed_servers.iter().any(|s| s.eq_ignore_ascii_case(server.trim()))
 }
 
 fn view<R: Runtime>(app: &AppHandle<R>) -> ControlView {
@@ -376,6 +600,8 @@ fn view<R: Runtime>(app: &AppHandle<R>) -> ControlView {
             notes: minecraft::bindings_summary(&options),
         },
         in_control: input::in_takeover(),
+        bridge: bridge_info(&prefs(app)),
+        profiles: bridge::profiles(),
     }
 }
 
@@ -393,11 +619,36 @@ pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool
     if let Some(minutes) = game_minutes {
         next.game_minutes = minutes.clamp(1, 60);
     }
-    let raw = serde_json::to_string(&next).map_err(|e| e.to_string())?;
-    app.state::<Database>().with(|c| crate::storage::kv_set(c, PREFS_KEY, &raw))?;
+    save_prefs(&app, &next)?;
     if !next.games {
         input::release_all();
     }
+    tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
+}
+
+/// Installs NOVA Bridge and Baritone into one of the profiles NOVA found (only those).
+#[tauri::command]
+pub async fn minecraft_install<R: Runtime>(app: AppHandle<R>, dir: String) -> Result<String, String> {
+    let known = tauri::async_runtime::spawn_blocking(bridge::profiles).await.map_err(|e| e.to_string())?;
+    // SECURITY: the page names a profile; NOVA writes only into folders it found itself.
+    let profile = known.into_iter().find(|p| p.dir == dir).ok_or("Dieses Minecraft-Profil kennt NOVA nicht.")?;
+    let said = bridge::install(std::path::Path::new(&profile.dir)).await?;
+    let _ = app;
+    Ok(said)
+}
+
+#[tauri::command]
+pub async fn control_allow_server<R: Runtime>(app: AppHandle<R>, server: String, allowed: bool) -> Result<ControlView, String> {
+    let server = server.trim().to_string();
+    if server.is_empty() || server == "singleplayer" || server.len() > 255 {
+        return Err("Kein Server angegeben".into());
+    }
+    let mut next = prefs(&app);
+    next.allowed_servers.retain(|s| !s.eq_ignore_ascii_case(&server));
+    if allowed {
+        next.allowed_servers.push(server);
+    }
+    save_prefs(&app, &next)?;
     tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
 }
 
@@ -415,8 +666,10 @@ mod tests {
     #[test]
     fn prefs_default_to_no_games() {
         let prefs: ControlPrefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs, ControlPrefs { games: false, game_minutes: 10 });
-        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "games": false, "gameMinutes": 10 }));
+        assert_eq!(prefs, ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new() });
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "games": false, "gameMinutes": 10, "allowedServers": [] }));
+        let allowed = ControlPrefs { allowed_servers: vec!["mc.friends.example".into()], ..ControlPrefs::default() };
+        assert!(server_allowed(&allowed, "singleplayer") && server_allowed(&allowed, "MC.friends.example") && !server_allowed(&allowed, "hypixel.net"));
     }
 
     #[test]

@@ -528,6 +528,25 @@ pub fn definitions() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "minecraft",
+            description: "Minecraft through NOVA Bridge and Baritone (a pathfinding bot): the best way to do jobs in Minecraft. status: where the player is, health, inventory, whether Baritone works. find_trees: the trees around the player (radius in blocks, default 32, at most 48) with their logs and distance, and logs without leaves that players probably built. chop_trees: fells the trees within radius (nearest first, at most max_trees), walking there, chopping and picking up the wood by itself. mine: mines count of the given block ids (e.g. ['minecraft:iron_ore','minecraft:deepslate_iron_ore']). goto: walks to x, z (and y if given). follow: follows a player by name. farm: harvests and replants crops within radius. wait: keeps watching a job that is still running. stop: stops Baritone. Jobs run until done (up to 4 minutes per call, then call wait), and stop at once when the user moves the mouse or presses a key, when the player gets hurt, or at the user's time limit. Moving the player only works in singleplayer and on servers the user allowed. If it says NOVA Bridge isn't installed or running, tell the user to install it under Settings → Steuerung and restart Minecraft, and use game_control meanwhile.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["status", "find_trees", "chop_trees", "mine", "goto", "follow", "farm", "wait", "stop"] },
+                    "radius": { "type": "integer", "description": "find_trees, chop_trees, farm: blocks around the player (default 32)." },
+                    "max_trees": { "type": "integer", "description": "chop_trees: at most this many trees (default all within radius)." },
+                    "blocks": { "type": "array", "items": { "type": "string" }, "description": "mine: block ids, e.g. minecraft:coal_ore." },
+                    "count": { "type": "integer", "description": "mine: how many blocks (default 64)." },
+                    "x": { "type": "integer" },
+                    "y": { "type": "integer", "description": "goto: height, optional." },
+                    "z": { "type": "integer" },
+                    "player": string("follow: the player's name."),
+                },
+                "required": ["action"],
+            }),
+        },
+        ToolSpec {
             name: "game_control",
             description: "Play Minecraft: Java Edition for the user with keyboard and mouse, when they ask (\"fäll den Baum vor mir\", \"lauf nach vorne\", \"öffne mein Inventar\", \"wechsle zur Spitzhacke\", \"dreh dich um\", \"bleib stehen\"). Only if the user allowed game control in NOVA's settings; it tells you if not. Runs up to 12 steps in order, then returns a fresh picture of the game (view: false skips it). An empty steps list just returns the picture. Steps: {action: 'walk', direction: forward|back|left|right, seconds, sprint, jump}, {action: 'turn', degrees} (positive = right; 180 turns around), {action: 'look', degrees} (positive = up), {action: 'aim', x, y} (turn the crosshair onto that point of the last game picture), {action: 'attack', seconds} (hold to break a block or hit), {action: 'use', seconds}, {action: 'jump'}, {action: 'sneak', seconds}, {action: 'hotbar', slot: 1-9}, {action: 'inventory'} (opens or closes it), {action: 'drop'}, {action: 'close'} (Esc, closes a menu), {action: 'wait', seconds}. Holding is capped at 10 s per step. The user's own mouse or keys stop it at once.",
             schema: json!({
@@ -826,6 +845,8 @@ pub enum Action {
     ClearMarks,
     Mouse { action: crate::control::MouseAction, point: crate::control::Point, to: Option<crate::control::Point>, amount: i32 },
     GameControl { steps: Vec<crate::control::minecraft::Step>, view: bool },
+    /// 1.13.1: Minecraft through NOVA Bridge and Baritone.
+    Minecraft(crate::control::McTask),
 }
 
 /// Which video to play.
@@ -1911,6 +1932,48 @@ Runs with your rights (not as administrator), hidden, for at most a minute. Read
                 risk: if moves_only { Risk::Safe } else { Risk::Confirm },
             })
         }
+        "minecraft" => {
+            use crate::control::McTask;
+            let radius = input["radius"].as_i64().unwrap_or(32).clamp(4, 48);
+            let task = match str_arg(input, "action")? {
+                "status" => McTask::Status,
+                "find_trees" => McTask::FindTrees { radius },
+                "chop_trees" => McTask::ChopTrees { radius, max_trees: input["max_trees"].as_i64().unwrap_or(50).clamp(1, 50) },
+                "mine" => {
+                    let blocks: Vec<String> = input["blocks"].as_array().map(|b| b.iter().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+                    if blocks.is_empty() || blocks.len() > 16 {
+                        return Err("mine needs 1 to 16 block ids in blocks".into());
+                    }
+                    McTask::Mine { blocks, count: input["count"].as_i64().unwrap_or(64).clamp(1, 2304) }
+                }
+                "goto" => McTask::Goto {
+                    x: input["x"].as_i64().ok_or("goto needs x and z")?,
+                    y: input["y"].as_i64(),
+                    z: input["z"].as_i64().ok_or("goto needs x and z")?,
+                },
+                "follow" => McTask::Follow { player: str_arg(input, "player")?.trim().chars().take(16).collect() },
+                "farm" => McTask::Farm { radius },
+                "wait" => McTask::Wait,
+                "stop" => McTask::Stop,
+                other => return Err(format!("Unknown minecraft action \u{201c}{other}\u{201d}")),
+            };
+            if !crate::control::prefs(app).games {
+                return Err("Game control is off. The user can allow it under Settings → Steuerung → Spiele steuern. Tell them that in one sentence.".into());
+            }
+            let title = match &task {
+                McTask::Status => "Minecraft: nachsehen".to_string(),
+                McTask::FindTrees { radius } => format!("Minecraft: Bäume im Umkreis von {radius} Blöcken suchen"),
+                McTask::ChopTrees { radius, .. } => format!("Minecraft: Bäume im Umkreis von {radius} Blöcken fällen"),
+                McTask::Mine { blocks, count } => format!("Minecraft: {count} × {} abbauen", blocks.join(", ")),
+                McTask::Goto { x, z, .. } => format!("Minecraft: nach x {x} z {z} gehen"),
+                McTask::Follow { player } => format!("Minecraft: {player} folgen"),
+                McTask::Farm { radius } => format!("Minecraft: Felder im Umkreis von {radius} Blöcken ernten"),
+                McTask::Wait => "Minecraft: weiter zusehen".to_string(),
+                McTask::Stop => "Minecraft: Baritone stoppen".to_string(),
+            };
+            // Allowed once in Settings for Minecraft; the user stops it with their own mouse or keys.
+            safe(Action::Minecraft(task), title)
+        }
         "game_control" => {
             let raw = input["steps"].as_array().ok_or("steps must be a list (empty for just a picture)")?;
             if raw.len() > crate::control::minecraft::MAX_STEPS {
@@ -2843,6 +2906,16 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
         Action::Mouse { action, point, to, amount } => {
             let done = crate::control::mouse(app, *action, point, to.as_ref(), *amount)?;
             Ok(Outcome { summary: format!("{} {}", action.verb(), point.what), for_model: done.text, ..Outcome::default() })
+        }
+        Action::Minecraft(task) => {
+            let text = crate::control::minecraft_task(app, task)?;
+            let summary = match task {
+                crate::control::McTask::Status => "Minecraft angesehen".to_string(),
+                crate::control::McTask::FindTrees { .. } => "Bäume gesucht".to_string(),
+                crate::control::McTask::Stop => "Baritone gestoppt".to_string(),
+                _ => "Minecraft-Auftrag".to_string(),
+            };
+            Ok(Outcome { for_model: text, summary, ..Outcome::default() })
         }
         Action::GameControl { steps, view } => {
             let done = crate::control::game(app, steps, *view)?;

@@ -159,6 +159,8 @@
     "allow-control-status",
     "allow-control-configure",
     "allow-control-stop",
+    "allow-minecraft-install",
+    "allow-control-allow-server",
     "allow-remote-configure",
     "allow-remote-wol-check",
     "allow-remote-wake-key",

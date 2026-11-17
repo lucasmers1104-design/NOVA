@@ -1,0 +1,75 @@
+// NOVA Bridge: a small client-side Fabric mod that lets NOVA (on the same PC) read the game's
+// state and drive Baritone. Built once per supported Minecraft version:
+//   gradlew build -Pmc=1.21.1     gradlew build -Pmc=1.21.11
+// NOVA's scripts/build-minecraft-bridge.mjs builds all of them and copies the jars into
+// src-tauri/resources/minecraft/.
+plugins {
+    id 'fabric-loom' version '1.14.10'
+}
+
+def mc = project.property('mc') as String
+// Minecraft version → Fabric Loader and the official Baritone release built for it
+// (https://github.com/cabaletta/baritone/releases), pinned by SHA-256.
+def supported = [
+    '1.21.1' : [loader: '0.20.1', baritone: '1.11.3', sha256: 'f9a9b17a41d7d7ad22c759058b14fd01e3319663282e66f99e18153237fa6767'],
+    '1.21.11': [loader: '0.20.1', baritone: '1.17.0', sha256: 'a1646893c2a6338ea6bf1a3bdecf2cd743ede61e31a4324bd79a82f3d03360f9'],
+]
+def target = supported[mc]
+if (target == null) {
+    throw new GradleException("NOVA Bridge isn't set up for Minecraft ${mc}; supported: ${supported.keySet()}")
+}
+
+version = "1.0.0+mc${mc}"
+group = 'dev.nova'
+base { archivesName = 'nova-bridge' }
+
+// Baritone's API jar is only compiled against (it is a separate mod the user installs).
+def baritoneJar = file("libs/baritone-api-fabric-${target.baritone}.jar")
+tasks.register('baritoneApi') {
+    outputs.file baritoneJar
+    doLast {
+        if (!baritoneJar.exists()) {
+            baritoneJar.parentFile.mkdirs()
+            def url = "https://github.com/cabaletta/baritone/releases/download/v${target.baritone}/baritone-api-fabric-${target.baritone}.jar"
+            new URL(url).withInputStream { input -> baritoneJar.withOutputStream { it << input } }
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(baritoneJar.bytes).encodeHex().toString()
+        if (digest != target.sha256) {
+            baritoneJar.delete()
+            throw new GradleException("Baritone ${target.baritone} has an unexpected checksum: ${digest}")
+        }
+    }
+}
+// Loom resolves dependencies at configuration time: fetch the jar right away when it's missing.
+if (!baritoneJar.exists()) {
+    tasks.named('baritoneApi').get().actions.each { it.execute(tasks.named('baritoneApi').get()) }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${target.loader}"
+    modCompileOnly files(baritoneJar)
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'mc', mc
+    filesMatching('fabric.mod.json') {
+        expand version: project.version, mc: mc
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 21
+    it.options.encoding = 'UTF-8'
+}

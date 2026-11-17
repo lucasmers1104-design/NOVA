@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-minecraft-install"
+description = "Enables the minecraft_install command without any pre-configured scope."
+commands.allow = ["minecraft_install"]
+
+[[permission]]
+identifier = "deny-minecraft-install"
+description = "Denies the minecraft_install command without any pre-configured scope."
+commands.deny = ["minecraft_install"]

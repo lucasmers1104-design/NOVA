@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.13.1 — 2026-11-17
+
+### Added
+- **Minecraft with NOVA Bridge and Baritone**: „Fäll alle Bäume in meinem Umkreis“ now really fells them. NOVA Bridge, a small Fabric mod of NOVA's own, tells NOVA exactly where the player is, where every tree stands and what is in the inventory, and drives Baritone, the open-source pathfinding bot: it walks to the trees, chops them, picks up the wood and goes on to the next, without screenshots in between. Also „Bau 20 Eisen ab“, „Geh zu x 100 z 200“, „Folge Max“, „Ernte die Felder“ and exact answers to „Wie viel Holz hab ich?“ and „Wo bin ich?“. NOVA tells trees from built logs (a tree touches leaves, a house doesn't) and warns when a house of the same wood is near. Moving the mouse or pressing a key stops it at once, so do getting hurt and the time limit, and Baritone never goes on after NOVA's request ends.
+- **Install with one click**: Settings → Steuerung lists your Minecraft profiles (Minecraft Launcher, Modrinth App, Prism, CurseForge) and installs NOVA Bridge and the matching official Baritone release (checked against a fixed checksum) into a Fabric profile. Minecraft 1.21.1 and 1.21.11.
+- **Fair play**: NOVA moves the player with Baritone only in singleplayer and on servers you allow in the settings, because bots are usually forbidden on other people's servers. Reading (where am I, which trees are here) works everywhere.
+
+### Fixed
+- **Minecraft settings from the right profile**: NOVA read sensitivity, field of view and key bindings only from the Minecraft Launcher's folder, so with the Modrinth App every turn was off. It now reads them from the profile that is running.
+
 ## 1.13.0 — 2026-11-17
 
 ### Added
