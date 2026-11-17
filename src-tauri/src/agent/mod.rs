@@ -932,6 +932,9 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         return error(why.into());
     }
     if prepared.risk != Risk::Safe && !auto {
+        // The user's click on "Allow" must not count as taking back the mouse: NOVA
+        // gives control back while it asks, and takes it again only for the next action.
+        crate::control::pause_takeover(app);
         // Closed in the meantime: nobody could answer a card in a hidden window.
         crate::assistant::ensure_open(app);
         emit(channel, AgentEvent::ConfirmRequired { id: call.id.clone(), title: prepared.title.clone(), detail: prepared.detail.clone(), risk: prepared.risk });

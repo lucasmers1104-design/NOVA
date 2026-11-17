@@ -100,6 +100,15 @@ fn take_over<R: Runtime>(app: &AppHandle<R>) {
     overlay::banner(app, Some(BANNER.into()));
 }
 
+/// NOVA asks the user something (a confirmation card): mouse and keyboard are theirs
+/// while they answer. The next mouse or game action takes over again.
+pub fn pause_takeover<R: Runtime>(app: &AppHandle<R>) {
+    if input::in_takeover() {
+        input::end_takeover();
+        overlay::banner(app, None);
+    }
+}
+
 /// A spot on the screen a tool means, in screen pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Point {
@@ -193,6 +202,8 @@ pub struct Done {
 
 /// Visual guidance: marks the spot and, with `wait`, waits for the user's own click there.
 pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: Option<&str>, wait: bool, timeout: Duration) -> Result<Done, String> {
+    // Here the user is the one who clicks: that is no taking back of control.
+    pause_takeover(app);
     let anchor = overlay::anchor_at(point.x, point.y);
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: step.map(str::to_string), kind: MarkKind::Guide, anchor }, false);
     if !wait {
