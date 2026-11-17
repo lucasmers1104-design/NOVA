@@ -3,6 +3,7 @@ import { listen as listenTo } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { callNative } from "@/lib/native";
 import { normalizeGerman } from "./speech/normalize.de";
+import { loadPronunciations } from "./speech/pronunciation";
 import { type ReplySpeaker, type SpeakerHooks, StreamingSpeaker, WindowsSpeaker } from "./speech/streamingSpeaker";
 import { addTime, count, mark, note } from "./speech/timings";
 import type { AgentPrefs } from "./types";
@@ -349,6 +350,8 @@ export interface ReplySpeakerOptions {
  * Windows voice. If NOVA's voice fails part-way, a Windows voice says the rest.
  */
 export function createReplySpeaker(sample: string, prefs: SpeechPrefs, options: ReplySpeakerOptions = {}): { speaker: ReplySpeaker; nova: boolean } {
+  // The user's pronunciations, for the Windows voices (NOVA's own and online voices get them in the backend).
+  void loadPronunciations();
   const label = options.label ?? "reply";
   let fallback: ReplySpeaker | null = null;
   const hooks: SpeakerHooks = {

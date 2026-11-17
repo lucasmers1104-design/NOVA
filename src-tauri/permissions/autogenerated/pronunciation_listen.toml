@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pronunciation-listen"
+description = "Enables the pronunciation_listen command without any pre-configured scope."
+commands.allow = ["pronunciation_listen"]
+
+[[permission]]
+identifier = "deny-pronunciation-listen"
+description = "Denies the pronunciation_listen command without any pre-configured scope."
+commands.deny = ["pronunciation_listen"]

@@ -5,6 +5,8 @@
  * no gaps between sentences.
  */
 
+import { respellForVoice } from "./pronunciation";
+
 export interface SpeakerHooks {
   /** Audio started playing (true) or ran out (false). */
   onAudio?: (playing: boolean) => void;
@@ -309,7 +311,8 @@ export class WindowsSpeaker implements ReplySpeaker {
 
   enqueue(text: string, options: { first?: boolean; tag?: string } = {}): void {
     if (this.cancelled || this.finished || !text.trim() || typeof speechSynthesis === "undefined") return;
-    const utterance = new SpeechSynthesisUtterance(text);
+    // A Windows voice only takes text: the user's respellings go in; the shown text keeps its spelling.
+    const utterance = new SpeechSynthesisUtterance(respellForVoice(text));
     this.configure(utterance);
     this.pending++;
     utterance.onstart = () => {

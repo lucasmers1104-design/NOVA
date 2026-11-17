@@ -52,6 +52,7 @@
     "allow-tts-install",
     "allow-tts-speak",
     "allow-tts-cancel",
+    "allow-pronunciation-list",
     "allow-scan-status",
     "allow-scan-cancel",
     "allow-scan-open-security",

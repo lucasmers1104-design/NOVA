@@ -477,6 +477,8 @@ pub async fn tts_speak<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWind
         return Err("Cancelled".into());
     }
     if let Some(online) = voice.as_deref().filter(|v| crate::online_voice::is_online(v)) {
+        // Online voices only take text: the user's respellings go in (the shown text keeps its spelling).
+        let text = crate::pronunciation::respell(&app, &text);
         let audio = crate::online_voice::speak(&app, online, &text, rate, language.as_deref(), keep.unwrap_or(false)).await?;
         return Ok(tauri::ipc::Response::new(audio));
     }

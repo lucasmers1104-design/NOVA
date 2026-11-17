@@ -204,12 +204,13 @@ describe("what the search can find", () => {
     finder_status: FINDER,
     ai_key_status: { anthropic: false, openai: false, gemini: false },
     telemetry_status: TELEMETRY,
+    pronunciation_list: [],
     // Leaving the wake page ends its test run.
     wake_test: WAKE,
   };
 
   /** The sections Phase C rebuilt. The island's and the performance page's rows belong to their own tests. */
-  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "wake", "games", "assistant", "finder", "ai", "local-ai", "startup", "updates", "integrations", "system", "shortcuts", "privacy", "about"];
+  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "wake", "games", "assistant", "finder", "ai", "local-ai", "pronunciation", "startup", "updates", "integrations", "system", "shortcuts", "privacy", "about"];
 
   it.each(SECTIONS)("has a row for every searchable name in “%s”", async (section) => {
     vi.spyOn(native, "isDesktop").mockReturnValue(true);

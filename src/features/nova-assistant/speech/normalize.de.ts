@@ -172,6 +172,14 @@ const ABBREVIATIONS: [RegExp, string][] = [
 const SPELLED = ["PDF", "USB", "CPU", "GPU", "KI", "PC", "URL", "API", "ID", "SSD", "HDD", "CSV", "HTML", "XML", "JSON", "PNG", "JPG", "MP3", "MP4", "DNS", "IP", "VPN", "TV", "EU", "USA", "BMW", "ZIP", "SMS", "FAQ", "AI", "UI"];
 const SPOKEN_AS: Record<string, string> = { NOVA: "Nova", OK: "okay", WLAN: "Weh-Lan", RAM: "Ramm", LAN: "Lan", WhatsApp: "Wotsepp", YouTube: "Jutjub", Google: "Gugel" };
 
+/** Words in the user's pronunciation dictionary (lower case): their own entry says how they sound. */
+let personal = new Set<string>();
+
+/** Leaves `words` as written here; NOVA's voice says them as the user taught it (speech/pronunciation.ts). */
+export function keepAsWritten(words: readonly string[]): void {
+  personal = new Set(words.map((word) => word.trim().toLowerCase()));
+}
+
 function unitPattern(unit: string): string {
   return unit.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
@@ -278,8 +286,8 @@ export function normalizeGerman(input: string): string {
   t = t.replace(/[*_`#|<>\[\]{}]/g, " ");
 
   // Acronyms and names.
-  for (const word of SPELLED) t = t.replace(new RegExp(String.raw`\b${word}s?\b`, "g"), (m) => word.split("").join(" ") + (m.endsWith("s") && m !== word ? "s" : ""));
-  for (const [word, spoken] of Object.entries(SPOKEN_AS)) t = t.replace(new RegExp(String.raw`\b${word}\b`, "g"), spoken);
+  for (const word of SPELLED.filter((w) => !personal.has(w.toLowerCase()))) t = t.replace(new RegExp(String.raw`\b${word}s?\b`, "g"), (m) => word.split("").join(" ") + (m.endsWith("s") && m !== word ? "s" : ""));
+  for (const [word, spoken] of Object.entries(SPOKEN_AS).filter(([w]) => !personal.has(w.toLowerCase()))) t = t.replace(new RegExp(String.raw`\b${word}\b`, "g"), spoken);
 
   return t.replace(/\s+([,.!?;:])/g, "$1").replace(/\s+/g, " ").trim();
 }

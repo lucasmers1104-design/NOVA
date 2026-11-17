@@ -831,7 +831,7 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     emit(channel, AgentEvent::ToolStarted { id: call.id.clone(), name: call.name.clone(), title: prepared.title.clone(), risk: prepared.risk });
 
     // What goes on working by itself later asks here, whatever a page may have said.
-    let lasting = matches!(prepared.action, Action::Remember(_) | Action::RunRoutine(_) | Action::StartWatching { .. });
+    let lasting = matches!(prepared.action, Action::Remember(_) | Action::SavePronunciation(_) | Action::RunRoutine(_) | Action::StartWatching { .. });
     if lasting && prepared.risk == Risk::Safe && lock(&state(app).run).as_ref().is_some_and(|run| run.read_outside) {
         prepared.risk = Risk::Confirm;
         prepared.detail = Some("NOVA read something from outside during this request, so it asks first.".into());

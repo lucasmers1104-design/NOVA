@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use ort::session::Session;
 use ort::value::Tensor;
 
+use super::lexicon::Pronunciation;
 use super::runtime::{self, Device, Runtime};
 use super::wav::Pcm;
 
@@ -118,7 +119,15 @@ impl Piper {
 
     /// Speaks `text`: sentence by sentence, each followed by a short pause.
     pub fn synthesize(&mut self, text: &str, rate: f32) -> Result<Pcm, String> {
-        let sentences = super::phonemize::sentences(&self.espeak, &self.config.espeak_voice, text)?;
+        self.synthesize_with(text, rate, &[])
+    }
+
+    /// The same, with the words of `lexicon` said the way the user taught NOVA.
+    pub fn synthesize_with(&mut self, text: &str, rate: f32, lexicon: &[Pronunciation]) -> Result<Pcm, String> {
+        // Piper's phoneme table has accents apart ("c" + "̧"), as eSpeak's output is decomposed for it.
+        let lexicon: Vec<Pronunciation> = lexicon.iter().map(|p| Pronunciation { word: p.word.clone(), ipa: super::lexicon::decomposed(&p.ipa) }).collect();
+        let (espeak, voice) = (&self.espeak, &self.config.espeak_voice);
+        let sentences = super::lexicon::phonemes_with(text, &lexicon, |piece| super::phonemize::sentences(espeak, voice, piece))?;
         let silence = (SENTENCE_SILENCE * self.config.sample_rate as f32) as usize;
         let mut samples = Vec::new();
         for sentence in sentences.iter().filter(|s| !s.trim().is_empty()) {
@@ -150,5 +159,52 @@ mod tests {
         assert_eq!(config.phoneme_ids("h€a"), vec![1, 0, 20, 0, 14, 0, 2], "unknown phonemes are skipped");
         assert_eq!(config.sample_rate, 22050);
         assert_eq!(config.espeak_voice, "de");
+    }
+
+    /// The real thing: eSpeak NG and Thorsten from NOVA's installed bundle say
+    /// a sentence with and without a learned name. By hand: `cargo test --lib --
+    /// --ignored real_pronunciation --nocapture` (NOVA_VOICE_DIR and NOVA_RUNTIME
+    /// default to the installed NOVA's folders); the WAVs land in the temp folder.
+    #[test]
+    #[ignore]
+    fn real_pronunciation() {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("dev.nova.commandcenter");
+        let path = |name: &str, fallback: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(fallback);
+        let voice = path("NOVA_VOICE_DIR", local.join("voice"));
+        let runtime_dir = path("NOVA_RUNTIME", local.join("speech").join(super::super::catalog::RUNTIME_FOLDER));
+        let espeak = voice.join("piper");
+        let ipa = |text: &str, language: &str| super::super::lexicon::clean_ipa(&super::super::phonemize::sentences_composed(&espeak, language, text).unwrap().join(" "));
+        println!("de: {:?}", ipa("Willow Ziraptor", "de"));
+        println!("en: {:?}", ipa("Willow Ziraptor", "en-us"));
+        let learned = ipa("Willo Sieraptor", "de");
+        assert!(!learned.is_empty() && !learned.contains('.'), "{learned}");
+        assert_ne!(ipa("Willow Ziraptor", "de"), ipa("Willow Ziraptor", "en-us"), "the two rule sets differ");
+
+        let lexicon = vec![Pronunciation { word: "Willow Ziraptor".into(), ipa: learned.clone() }];
+        let sentence = "Hallo! Ich heiße Willow Ziraptor, und du? Willow Ziraptor kommt gleich";
+        let plain = super::super::phonemize::sentences(&espeak, "de", sentence).unwrap();
+        let decomposed = vec![Pronunciation { word: lexicon[0].word.clone(), ipa: super::super::lexicon::decomposed(&learned) }];
+        let spliced = super::super::lexicon::phonemes_with(sentence, &decomposed, |piece| super::super::phonemize::sentences(&espeak, "de", piece)).unwrap();
+        println!("eSpeak:  {plain:?}");
+        println!("spliced: {spliced:?}");
+        assert_eq!(plain.len(), spliced.len(), "the same sentences");
+        for (a, b) in plain.iter().zip(&spliced) {
+            assert_eq!(a.trim_end().chars().last(), b.trim_end().chars().last(), "the same punctuation: {a} | {b}");
+        }
+        assert!(spliced.iter().filter(|s| s.contains(&super::super::lexicon::decomposed(&learned))).count() == 2);
+
+        let cpu = Device::Cpu { threads: 2 };
+        let mut piper = Piper::open(runtime::get(&runtime_dir).unwrap(), &voice.join("thorsten.onnx"), &voice.join("thorsten.onnx.json"), &cpu, None, &espeak).unwrap();
+        let before = piper.synthesize(sentence, 1.0).unwrap();
+        let after = piper.synthesize_with(sentence, 1.0, &lexicon).unwrap();
+        // A sentence without the name: exactly eSpeak's phonemes, as before.
+        let untouched = super::super::lexicon::phonemes_with("Guten Morgen.", &decomposed, |piece| super::super::phonemize::sentences(&espeak, "de", piece)).unwrap();
+        assert_eq!(untouched, super::super::phonemize::sentences(&espeak, "de", "Guten Morgen.").unwrap());
+        super::super::phonemize::stop();
+        assert!(!after.samples.is_empty() && !before.samples.is_empty());
+        let out = std::env::temp_dir();
+        std::fs::write(out.join("nova-pronunciation-before.wav"), super::super::wav::to_wav(&before)).unwrap();
+        std::fs::write(out.join("nova-pronunciation-after.wav"), super::super::wav::to_wav(&after)).unwrap();
+        println!("before {} samples, after {} samples, in {}", before.samples.len(), after.samples.len(), out.display());
     }
 }

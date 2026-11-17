@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::speech::catalog::Engine;
+use crate::speech::lexicon::Pronunciation;
 use crate::speech::runtime::Device;
 
 /// A head is a call's name and a sentence at most; more means the stream is out of step.
@@ -56,7 +57,15 @@ pub enum Request {
     /// Loads the voice (unless it is the one in memory).
     OpenVoice { voice: VoiceSpec },
     /// Speaks `text`; loads the voice first if another one, or none, is in memory.
-    Speak { voice: VoiceSpec, text: String, rate: f32 },
+    /// `lexicon`: the user's pronunciations of words in `text` (kept off `VoiceSpec`,
+    /// whose every change reloads the voice).
+    Speak {
+        voice: VoiceSpec,
+        text: String,
+        rate: f32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lexicon: Vec<Pronunciation>,
+    },
     OpenRecognizer { recognizer: RecognizerSpec },
     /// The blob is the phrase, 16 kHz mono.
     Transcribe,
@@ -241,7 +250,8 @@ mod tests {
             speaker: None,
             device: Device::DirectMl { adapter: 1, name: "GPU".into() },
         };
-        let call = Call { id: 7, request: Request::Speak { voice, text: "Grüß dich — „Hallo“".into(), rate: 1.25 } };
+        let lexicon = vec![Pronunciation { word: "Willow Ziraptor".into(), ipa: "vˈɪloː tsiːʁˈaptoːɐ".into() }];
+        let call = Call { id: 7, request: Request::Speak { voice: voice.clone(), text: "Grüß dich — „Hallo“".into(), rate: 1.25, lexicon } };
         let audio = samples_to_bytes(&[0.0, -1.0, 0.5, f32::MIN_POSITIVE]);
         let mut pipe = Vec::new();
         send(&mut pipe, &call, &audio).unwrap();
@@ -256,6 +266,11 @@ mod tests {
         // The head is plain JSON with the call's name in it.
         let head = serde_json::to_value(Call { id: 1, request: Request::Ping { wait_ms: 5 } }).unwrap();
         assert_eq!(head, serde_json::json!({ "id": 1, "request": { "op": "ping", "waitMs": 5 } }));
+        // Without a dictionary the call looks as before 1.13, and an older head still reads.
+        let plain = serde_json::to_value(Request::Speak { voice: voice.clone(), text: "Ja.".into(), rate: 1.0, lexicon: Vec::new() }).unwrap();
+        assert!(plain.get("lexicon").is_none());
+        let old: Request = serde_json::from_value(serde_json::json!({ "op": "speak", "voice": serde_json::to_value(&voice).unwrap(), "text": "Ja.", "rate": 1.0 })).unwrap();
+        assert_eq!(old, Request::Speak { voice, text: "Ja.".into(), rate: 1.0, lexicon: Vec::new() });
     }
 
     #[test]
