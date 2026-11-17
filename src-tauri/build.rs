@@ -67,6 +67,8 @@ fn main() {
         "memory_list",
         "memory_add",
         "memory_delete",
+        "memory_update",
+        "memory_search",
         "ai_key_status",
         "ai_key_set",
         "ai_key_delete",

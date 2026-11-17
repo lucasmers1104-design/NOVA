@@ -193,6 +193,8 @@ describe("what the search can find", () => {
   const ANSWERS: Record<string, unknown> = {
     assistant_status: ASSISTANT,
     assistant_agent_status: AGENT,
+    memory_list: [],
+    productivity_load: { projects: [], tasks: [], notes: [] },
     autostart_get: false,
     wake_status: WAKE,
     speech_status: SPEECH,
@@ -209,7 +211,7 @@ describe("what the search can find", () => {
   };
 
   /** The sections Phase C rebuilt. The island's and the performance page's rows belong to their own tests. */
-  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "wake", "games", "assistant", "finder", "ai", "local-ai", "startup", "updates", "integrations", "system", "shortcuts", "privacy", "about"];
+  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "memory", "wake", "games", "assistant", "finder", "ai", "local-ai", "startup", "updates", "integrations", "system", "shortcuts", "privacy", "about"];
 
   it.each(SECTIONS)("has a row for every searchable name in “%s”", async (section) => {
     vi.spyOn(native, "isDesktop").mockReturnValue(true);
