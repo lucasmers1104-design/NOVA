@@ -22,6 +22,7 @@ mod island;
 mod live;
 mod media;
 mod plugins;
+mod pronunciation;
 mod replay;
 mod shell;
 pub mod speech;
@@ -336,6 +337,11 @@ pub fn run() {
             speech::speech_remove,
             speech::speech_warm,
             speech::speech_benchmark,
+            pronunciation::pronunciation_list,
+            pronunciation::pronunciation_save,
+            pronunciation::pronunciation_delete,
+            pronunciation::pronunciation_listen,
+            pronunciation::pronunciation_preview,
             replay::replay_status,
             replay::replay_configure,
             replay::replay_install,

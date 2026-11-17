@@ -149,7 +149,7 @@ export type ToolCard =
   | { kind: "power"; action: "shutdown" | "restart"; at: number }
   | { kind: "finderHint" }
   | { kind: "videos"; videos: VideoInfo[]; playing: boolean }
-  | { kind: "facts"; icon: "clip" | "volume" | "routine" | "watch" | "memory" | "tidy"; title: string; lines: string[] };
+  | { kind: "facts"; icon: "clip" | "volume" | "routine" | "watch" | "memory" | "tidy" | "pronunciation"; title: string; lines: string[] };
 
 /** Mirrors `AgentEvent` in src-tauri/src/agent/mod.rs. */
 export type AgentEvent =

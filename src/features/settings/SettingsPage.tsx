@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
-import { Activity, AudioLines, Brain, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
+import { Activity, AudioLines, Brain, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, Speech, TriangleAlert, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Shortcut, SHORTCUTS } from "@/app/shortcuts";
 import { NovaMark } from "@/components/brand/NovaMark";
@@ -31,6 +31,7 @@ import { GamesSettings } from "./GamesSettings";
 import { AiProviderSettings, IntegrationsSettings, ProfilesSettings, StartupSettings, UpdatesSettings, useExternalConnections } from "./ExtraSettings";
 import { NavigationSettings } from "./NavigationSettings";
 import { PerformanceSettings } from "./PerformanceSettings";
+import { PronunciationSettings } from "./PronunciationSettings";
 import { useRecordChanges } from "./recent";
 import { RemoteSettings } from "./RemoteSettings";
 import { ControlSettings } from "./ControlSettings";
@@ -73,6 +74,7 @@ const GROUPS: readonly SettingsGroup[] = [
       { id: "finder", label: "NOVA Finder", icon: FolderSearch, hint: "Welche Ordner NOVA durchsucht" },
       { id: "ai", label: "KI-Anbieter", icon: KeyRound, hint: "API-Schlüssel für Claude, GPT und Gemini" },
       { id: "local-ai", label: "Sprache auf diesem PC", icon: Cpu, hint: "Eigene Stimmen, Offline-Erkennung, Tempo" },
+      { id: "pronunciation", label: "Aussprache", icon: Speech, hint: "Wie NOVA Namen und Begriffe sagt" },
     ],
   },
   {
@@ -153,6 +155,9 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Läuft auf", section: "local-ai", words: "runs on prozessor grafikkarte gpu cpu directml" },
   { label: "Spracherkennung", section: "local-ai", words: "speech recognition offline windows parakeet erkennung" },
   { label: "Messungen", section: "local-ai", words: "measurements benchmark messen geschwindigkeit" },
+  { label: "Neues Wort", section: "pronunciation", words: "aussprache pronunciation aussprechen namen name begriff fantasie wort hinzufügen lautschrift ipa betonung" },
+  { label: "Vorsprechen", section: "pronunciation", words: "vorsagen sprechen mikrofon aufnehmen lernen beibringen stimme" },
+  { label: "Dein Wörterbuch", section: "pronunciation", words: "aussprache wörterbuch dictionary liste bearbeiten löschen korrigieren" },
   { label: "Mit Windows starten", section: "startup", words: "start with windows autostart" },
   { label: "Im Infobereich weiterlaufen", section: "startup", words: "keep running in the tray hintergrund infobereich" },
   { label: "Windows-Benachrichtigungen", section: "startup", words: "windows notifications benachrichtigung erinnerung" },
@@ -362,6 +367,8 @@ function Section({ id, onOpen, search, searching }: SectionProps) {
       return <SystemSection />;
     case "performance":
       return <PerformanceSettings />;
+    case "pronunciation":
+      return <PronunciationSettings />;
     case "remote":
       return <RemoteSettings />;
     case "control":
@@ -497,6 +504,7 @@ const PRIVACY_FACTS = [
   "Der NOVA-Punkt nimmt deinen Bildschirm nie im Hintergrund auf. Änderungen an Dateien warten auf dein OK, außer du schaltest den Auto-Modus ein. Befehle in PowerShell zeigt NOVA dir immer vorher.",
   "Spracheingabe nutzt die Windows-Spracherkennung oder NOVAs Offline-Erkennung, nur solange das Mikrofon offen ist. Nach einer gesprochenen Antwort öffnet es sich von selbst wieder, außer du schaltest das aus.",
   "NOVAs eigene Stimmen laufen auf diesem PC. Wählst du eine Online-Stimme, geht das, was NOVA sagt, an diesen Dienst (Google oder ElevenLabs).",
+  "Beim Vorsprechen eines Worts für die Aussprache hört NOVA höchstens ein paar Sekunden zu, erkennt es offline und verwirft die Aufnahme sofort. Das Aussprache-Wörterbuch bleibt auf diesem PC.",
   "„Hey NOVA“ und das Doppelklatschen halten das Mikrofon nur offen, solange du sie einschaltest, auch in Spielen, außer du schaltest das aus. Der Ton wird auf diesem PC geprüft und nie aufgenommen, gespeichert oder gesendet.",
 ];
 

@@ -206,12 +206,28 @@ describe("what the search can find", () => {
     finder_status: FINDER,
     ai_key_status: { anthropic: false, openai: false, gemini: false },
     telemetry_status: TELEMETRY,
+    pronunciation_list: [],
+    control_status: { prefs: { games: false, gameMinutes: 10 }, minecraft: { installed: false, running: false, sensitivity: 0.5, fov: 70, notes: "" }, inControl: false },
+    remote_status: {
+      enabled: false,
+      requireFingerprint: true,
+      graceSeconds: 30,
+      companion: true,
+      phones: 1,
+      relayConfigured: false,
+      relay: { state: "off", error: null, lastContact: null, phones: 0 },
+      wakeHelper: false,
+      mac: null,
+      macOverride: null,
+      broadcast: [],
+      events: [],
+    },
     // Leaving the wake page ends its test run.
     wake_test: WAKE,
   };
 
   /** The sections Phase C rebuilt. The island's and the performance page's rows belong to their own tests. */
-  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "memory", "wake", "games", "assistant", "finder", "ai", "local-ai", "startup", "updates", "integrations", "system", "shortcuts", "privacy", "about"];
+  const SECTIONS = ["you", "appearance", "profiles", "navigation", "dashboard", "assistant-brain", "memory", "wake", "games", "assistant", "finder", "ai", "local-ai", "pronunciation", "startup", "updates", "integrations", "system", "control", "remote", "shortcuts", "privacy", "about"];
 
   it.each(SECTIONS)("has a row for every searchable name in “%s”", async (section) => {
     vi.spyOn(native, "isDesktop").mockReturnValue(true);

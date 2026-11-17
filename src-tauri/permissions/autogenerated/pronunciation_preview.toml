@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pronunciation-preview"
+description = "Enables the pronunciation_preview command without any pre-configured scope."
+commands.allow = ["pronunciation_preview"]
+
+[[permission]]
+identifier = "deny-pronunciation-preview"
+description = "Denies the pronunciation_preview command without any pre-configured scope."
+commands.deny = ["pronunciation_preview"]

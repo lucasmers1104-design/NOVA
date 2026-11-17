@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.13.0 — 2026-11-17
+
+### Added
+- **„Zeig mir, wo ich klicken muss“**: NOVA looks at your screen and marks the spot with a red circle, an arrow and a short hint right over the app, then waits until you clicked there and shows the next step. The markers never catch your clicks, never show up in NOVA's screenshots, move along when you move the window, and disappear when you're done or press Esc. In normal apps NOVA finds buttons exactly through Windows itself; in Blender, Unity and games it goes by the picture and checks a close-up of the spot first.
+- **„Klick das für mich an“**: when you ask, NOVA uses the mouse itself: click, double-click, right-click, drag and scroll, with the pointer gliding visibly to the spot. It asks first like everything that changes something (not in Auto). While NOVA has mouse and keyboard, a banner on top says so, and moving your mouse, clicking or pressing any key stops it at once and gives control back; so do „Stopp“ and „NOVA, stopp“. Never in terminals, in NOVA itself or in games with anti-cheat.
+- **NOVA plays Minecraft**: „Fäll den Baum vor mir“, „Lauf nach vorne“, „Öffne mein Inventar“, „Wechsle zur Spitzhacke“, „Dreh dich um“, „Bleib stehen“. NOVA plays Minecraft: Java Edition with keyboard and mouse like a person at the PC, no mods and no cheats, so it works on your own servers with friends too (on other servers it asks whether that's allowed). It reads your sensitivity, field of view and key bindings, so a quarter turn is a quarter turn and it aims at what it sees. Longer jobs like „fäll die Bäume hier“ run step by step: look, act, look again, and NOVA stops and asks when something unexpected happens. Off until you allow it under Settings → Steuerung, limited to 10 minutes per request (you choose 1 to 30).
+- **A real memory**: NOVA remembers preferences, ideas, decisions, features you want, open to-dos and project details from your conversations, sorted by kind and kept apart by project. Ask „Was hatte ich dir über unser Minecraft-Projekt erzählt?“ or „Was wollte ich noch in Nova einbauen?“ and it finds and sums up what fits, also when you put it in other words. It notices what it already knows, and asks before it changes or deletes anything, so a contradiction is never overwritten without you seeing it. It refuses to keep passwords, PINs, keys, bank or card details. Settings → Gedächtnis and the Routines page let you search, filter by project and kind, edit, pin, add and delete memories, or switch the memory off; your existing notes are carried over.
+- **NOVA learns how to say names**: Settings → Aussprache keeps your own pronunciation dictionary (word, language, how it sounds, optional context) to add to, play back, correct and delete from. „Vorsprechen“: say a word once, NOVA recognizes it offline, throws the recording away right after and offers German and English pronunciations to listen to and pick. NOVA's own voices use the learned sounds directly; Windows and online voices get the spelled-out version; the spelling in replies never changes. NOVA AI looks words up and adds them too („Sprich Nyx wie Nüx aus“).
+
+### Fixed
+- Settings that switch on remote shutdown and game control can only be changed through NOVA's own checked settings, not by a page writing the setting directly.
+
 ## 1.12.2 — 2026-11-16
 
 ### Fixed

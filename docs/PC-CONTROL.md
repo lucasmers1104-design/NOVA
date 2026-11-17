@@ -1,0 +1,49 @@
+# PC-Steuerung, Visual Guidance und Spielsteuerung (NOVA 1.13)
+
+## Was NOVA kann
+
+| Sagst du … | NOVA … | Werkzeug |
+| --- | --- | --- |
+| „Was sehe ich hier gerade?“ | macht einen Screenshot und erklärt ihn | `look_at_screen` (wie bisher) |
+| „Zeig mir, wo ich klicken muss“ | markiert die Stelle mit rotem Kreis, Pfeil und Hinweis und wartet, bis du dort klickst; dann der nächste Schritt | `show_on_screen` |
+| „Klick das bitte an“ | klickt selbst, sichtbar, nach deiner Bestätigung | `mouse` (+ `send_input` für Tasten) |
+| „Fäll den Baum vor mir“, „Lauf nach vorne“, „Öffne mein Inventar“ | spielt Minecraft mit Tastatur und Maus | `game_control` |
+
+Die Werkzeuge wählt das Sprachmodell selbst anhand dessen, was du sagst. Es gibt keine Module, zwischen denen du wechseln musst.
+
+## So funktioniert es
+
+- **Koordinaten:** Jeder Screenshot merkt sich, wo er auf dem Bildschirm liegt (`capture::Geometry`, physische Pixel des virtuellen Desktops, auch bei mehreren Monitoren und Skalierung). Das Modell nennt einen Punkt im Bild, NOVA rechnet ihn auf den Bildschirm zurück.
+- **Exakte Stellen in normalen Programmen:** Mit `element` + `window` liest NOVA die Position eines Buttons über Windows UI Automation. Das ist genauer als ein Bild. Blender, Unity und Spiele zeichnen ihre Oberfläche selbst; dort gilt nur das Bild.
+- **Kontrolle:** Bei `wait: false` bekommt das Modell eine Nahaufnahme mit eingezeichnetem Kreis und kann die Markierung korrigieren, bevor du dich darauf verlässt.
+- **Overlay:** Ein eigenes, durchsichtiges Fenster (`guide.html`) liegt über einem Bildschirm, ist immer klick-durchlässig, nimmt nie den Fokus und erscheint auf keinem Screenshot. Markierungen wandern mit, wenn du das Fenster verschiebst, und verschwinden, wenn es minimiert oder geschlossen wird.
+- **Maus und Tastatur:** `SendInput`, jede Eingabe mit NOVAs Kennung markiert. Der Zeiger gleitet sichtbar zum Ziel.
+
+## Sicherheit
+
+1. **Nie unbemerkt:** Solange NOVA Maus und Tastatur hat, steht oben „NOVA steuert Maus und Tastatur“. Vor dem Klick sagt NOVA, was sie tut, und zeigt die Stelle.
+2. **Sofort zurücknehmen:** Ein Low-Level-Hook beobachtet nur während der Übernahme. Bewegst du selbst die Maus, klickst, scrollst oder drückst eine Taste, hört NOVA sofort auf, lässt alle gehaltenen Tasten los und bricht den Auftrag ab. NOVAs eigene Eingaben erkennt der Hook an ihrer Kennung.
+3. **Stopp mit Vorrang:** „Stopp“ im NOVA-Fenster, „NOVA, stopp“ oder Einstellungen → Steuerung → „Jetzt stoppen“ beenden auch ein Werkzeug, das gerade läuft. Zwischen zwei Schritten wird immer geprüft.
+4. **Begrenzt:** Mit dem Ende jedes Auftrags gehen Maus, Tastatur, Markierungen und Banner zurück. Spielaufträge haben ein Zeitlimit (Standard 10 Minuten) und höchstens 12 Schritte pro Aufruf; jeder Halte-Schritt dauert höchstens 10 s.
+5. **Bestätigung:** Klicks fragen vorher wie alle Änderungen (Manuell und Ausgewogen fragen, Auto nicht). Zeigen fragt nie, es verändert nichts. Spiele steuert NOVA erst, wenn du es in den Einstellungen erlaubt hast.
+6. **Nie:** in Terminals (ein Rechtsklick fügt dort ein und führt aus), in NOVA selbst, in Spielen mit Anti-Cheat (Fortnite, Valorant, CS2 …), vom Handy aus. NOVA klickt nicht auf Kaufen, Bezahlen, Senden, Löschen oder Installieren, wenn du nicht genau das wolltest.
+
+## Minecraft
+
+- **Nur die Java Edition.** NOVA liest `%APPDATA%\.minecraft\options.txt`:
+  - Mausempfindlichkeit, Sichtfeld, invertierte Maus, Raw Input;
+  - deine Tastenbelegung (auch umbelegte Tasten).
+- **Drehen um einen genauen Winkel:** Minecraft dreht um `Zählimpulse × (0,6·s + 0,2)³ × 8 × 0,15` Grad. Bei 100 % Empfindlichkeit sind 90° genau 600 Impulse.
+- **Zielen:** auf einen Punkt im Spielbild über das Sichtfeld.
+- **Ablauf eines Auftrags:**
+  - Bild ansehen, dann ein paar Schritte, dann ein neues Bild und so weiter. Spielbilder sind kleiner (1024 px) und nur die neuesten 3 bleiben im Gespräch, damit lange Aufträge nicht teuer werden.
+  - NOVA hält an und fragt bei Unklarem: Mob, Fallen, wenig Leben, ein unerwartetes Menü.
+- **Multiplayer:** NOVA spielt wie eine Person an Maus und Tastatur, ohne Mods und ohne Cheats. Auf fremden Servern fragt sie, ob Automatisierung dort erlaubt ist.
+- **Darstellung:** Am besten Fenstermodus oder „Randloses Fenster“. Im exklusiven Vollbild zeigt Windows das NOVA-Banner eventuell nicht an, und „Hey NOVA“ hört im Vollbild nur zu, wenn das in den Spracheinstellungen erlaubt ist. Die eigene Maus oder Tastatur stoppt immer.
+- **Andere Spiele:** Die Architektur (`control/`) ist dafür vorbereitet, jedes Spiel braucht aber ein eigenes Profil und eine Prüfung seiner Regeln. Das ist nicht in 1.13.
+
+## Getestet
+
+- Unit-Tests: Koordinaten-Umrechnung über mehrere Monitore, Overlay-Layout, Erkennen von Nutzereingaben, Minecraft-Einstellungen, Winkel und Zielen, Schritt-Grenzen.
+- Echt auf dem Entwicklungs-PC (`cargo test --lib real_input -- --ignored`): NOVAs eigene Tasten- und Mausereignisse werden als NOVAs erkannt; echte Tastendrücke stoppen NOVA.
+- Nicht automatisch testbar, also von Hand prüfen: das Overlay-Fenster in der installierten App, ein echter Klick in einer App und Minecraft im Spiel.

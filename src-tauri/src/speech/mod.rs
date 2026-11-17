@@ -18,6 +18,7 @@ pub mod download;
 pub mod hardware;
 pub mod helper;
 pub mod kokoro;
+pub mod lexicon;
 pub mod phonemize;
 pub mod piper;
 pub mod probe;
@@ -84,6 +85,11 @@ pub fn load_prefs(db: &Database) -> SpeechPrefs {
 /// A speech engine in memory.
 pub trait TtsEngine: Send {
     fn synthesize(&mut self, text: &str, rate: f32) -> Result<Pcm, String>;
+    /// The same, with the words of `lexicon` said the way the user taught NOVA.
+    fn synthesize_with(&mut self, text: &str, rate: f32, lexicon: &[lexicon::Pronunciation]) -> Result<Pcm, String> {
+        let _ = lexicon;
+        self.synthesize(text, rate)
+    }
     fn device(&self) -> Device;
 }
 
@@ -91,8 +97,26 @@ impl TtsEngine for piper::Piper {
     fn synthesize(&mut self, text: &str, rate: f32) -> Result<Pcm, String> {
         piper::Piper::synthesize(self, text, rate)
     }
+    fn synthesize_with(&mut self, text: &str, rate: f32, lexicon: &[lexicon::Pronunciation]) -> Result<Pcm, String> {
+        piper::Piper::synthesize_with(self, text, rate, lexicon)
+    }
     fn device(&self) -> Device {
         piper::Piper::device(self).clone()
+    }
+}
+
+/// Symbols of `ipa` (as the pronunciation dictionary stores it) that the NOVA
+/// voice `voice` has no sound for and leaves out. Empty when it can't be asked.
+pub(crate) fn unknown_symbols<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, ipa: &str) -> Vec<char> {
+    let preference = voice.filter(|v| v.starts_with("nova:")).unwrap_or("nova:thorsten");
+    let Some(item) = catalog::voice(preference) else { return Vec::new() };
+    if item.engine == Engine::Kokoro {
+        return lexicon::unknown(ipa, kokoro::knows);
+    }
+    let config = voice_files(app, item).and_then(|(_, config)| std::fs::read_to_string(config).ok()).and_then(|json| piper::PiperConfig::parse(&json).ok());
+    match config {
+        Some(config) => lexicon::unknown(&lexicon::decomposed(ipa), |c| config.ids.contains_key(&c)),
+        None => Vec::new(),
     }
 }
 
@@ -276,7 +300,10 @@ struct RemoteVoice<'a> {
 
 impl TtsEngine for RemoteVoice<'_> {
     fn synthesize(&mut self, text: &str, rate: f32) -> Result<Pcm, String> {
-        self.helper.speak(self.spec, text, rate).map_err(|error| {
+        self.synthesize_with(text, rate, &[])
+    }
+    fn synthesize_with(&mut self, text: &str, rate: f32, lexicon: &[lexicon::Pronunciation]) -> Result<Pcm, String> {
+        self.helper.speak_with(self.spec, text, rate, lexicon).map_err(|error| {
             self.failure = Some(error.clone());
             String::from(error)
         })
@@ -364,16 +391,25 @@ fn load_in_background<R: Runtime>(app: &AppHandle<R>, item: &'static Item) {
 }
 
 /// Speaks `text` with the voice preference `voice` ("nova:…"; None = Thorsten): WAV audio.
+/// Words in the user's pronunciation dictionary are said the way they taught NOVA.
 pub fn speak<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, text: &str, rate: f32) -> Result<Vec<u8>, String> {
+    let personal = crate::pronunciation::personal(app, text);
+    speak_personal(app, voice, &personal, rate, true)
+}
+
+/// Speaks `personal`: its lexicon goes to NOVA's own engine, its respelled
+/// text to piper.exe. `bridge`: piper.exe may speak while NOVA's own voice
+/// loads (a preview waits for the own voice instead).
+pub(crate) fn speak_personal<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, personal: &crate::pronunciation::Personal, rate: f32, bridge: bool) -> Result<Vec<u8>, String> {
     let preference = voice.filter(|v| v.starts_with("nova:")).unwrap_or("nova:thorsten");
     let item = catalog::voice(preference).ok_or("Unknown voice")?;
     // Loading NOVA's own voice takes a few seconds on a small PC; until
     // it is ready, piper.exe (which starts faster) says the first sentences.
-    let bridge = own_voice_possible(app, item) && !voice_loaded(app, item) && exe_voice(app, item).is_some();
+    let bridge = bridge && own_voice_possible(app, item) && !voice_loaded(app, item) && exe_voice(app, item).is_some();
     if bridge {
         load_in_background(app, item);
     } else if own_voice_possible(app, item) {
-        match with_voice(app, item, |engine| Ok((engine.synthesize(text, rate)?, engine.device()))) {
+        match with_voice(app, item, |engine| Ok((engine.synthesize_with(&personal.text, rate, &personal.lexicon)?, engine.device()))) {
             Ok((pcm, device)) => {
                 state(app).failures.store(0, Ordering::SeqCst);
                 *lock(&state(app).last_voice) = Some(format!("{} · {}", item.label, device.label()));
@@ -389,7 +425,7 @@ pub fn speak<R: Runtime>(app: &AppHandle<R>, voice: Option<&str>, text: &str, ra
         }
     }
     let voice = exe_voice(app, item).ok_or_else(|| format!("{} isn't available", item.label))?;
-    let wav = crate::tts::speak_with_exe(app, &voice, text, rate)?;
+    let wav = crate::tts::speak_with_exe(app, &voice, &personal.respelled, rate)?;
     *lock(&state(app).last_voice) = Some(format!("{} · piper.exe (CPU)", item.label));
     Ok(wav)
 }
@@ -912,6 +948,39 @@ mod tests {
         assert!(helper.runtime().is_some());
         helper.stop();
         assert!(!helper.running());
+    }
+
+    /// A learned name goes over the pipe to NOVA's speech process and is spoken
+    /// there. By hand, after `cargo build`: `cargo test --lib -- --ignored
+    /// pronunciation_through_the_helper --nocapture` (folders of the installed NOVA
+    /// unless NOVA_VOICE_DIR and NOVA_RUNTIME say otherwise).
+    #[test]
+    #[ignore]
+    fn pronunciation_through_the_helper() {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("dev.nova.commandcenter");
+        let path = |name: &str, fallback: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(fallback);
+        let voice = path("NOVA_VOICE_DIR", local.join("voice"));
+        let spec = VoiceSpec {
+            item: "thorsten".into(),
+            engine: Engine::Piper,
+            runtime: path("NOVA_RUNTIME", local.join("speech").join(catalog::RUNTIME_FOLDER)),
+            model: voice.join("thorsten.onnx"),
+            config: voice.join("thorsten.onnx.json"),
+            espeak: voice.join("piper"),
+            speaker: None,
+            device: Device::Cpu { threads: 2 },
+        };
+        let exe = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("nova.exe");
+        let helper = Helper::with_program("voice", exe);
+        let lexicon = vec![lexicon::Pronunciation { word: "Willow Ziraptor".into(), ipa: "vˈɪloː ziːrˈaptoːɾ".into() }];
+        let plain = helper.speak(&spec, "Das ist Willow Ziraptor.", 1.0).unwrap();
+        let learned = helper.speak_with(&spec, "Das ist Willow Ziraptor.", 1.0, &lexicon).unwrap();
+        println!("plain {} samples, learned {} samples at {} Hz", plain.samples.len(), learned.samples.len(), learned.rate);
+        assert!(!learned.samples.is_empty() && learned.rate == plain.rate);
+        let out = std::env::temp_dir();
+        std::fs::write(out.join("nova-helper-plain.wav"), wav::to_wav(&plain)).unwrap();
+        std::fs::write(out.join("nova-helper-learned.wav"), wav::to_wav(&learned)).unwrap();
+        helper.stop();
     }
 
     #[test]

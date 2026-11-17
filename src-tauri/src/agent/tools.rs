@@ -655,6 +655,22 @@ pub fn definitions() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "pronunciation",
+            description: "The user's pronunciation dictionary: how NOVA's voice says names, English terms and made-up words (the spelling in text never changes). lookup answers 'Wie hatte ich dieses Wort ausgesprochen?'; add is for 'Sprich X wie Y aus', with respelling = how it sounds, written in ordinary letters by the rules of language (e.g. 'Willo Sie-rap-tor'); update changes an entry, delete removes one, list shows all. Only what the user says themselves. You can't hear how the user says a word: to teach NOVA a word by saying it aloud, point them to Settings → Aussprache, button 'Vorsprechen'.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "lookup", "add", "update", "delete"] },
+                    "word": string("The word or name exactly as it is written, e.g. 'Willow Ziraptor'."),
+                    "respelling": string("For add and update: how it sounds, in ordinary letters, e.g. 'Willo Sie-rap-tor'."),
+                    "language": { "type": "string", "enum": ["de", "en"], "description": "Which language's rules the respelling follows: de (default) or en." },
+                    "context": string("Optional: what the word is, e.g. 'Name meiner Katze', 'Fantasy-Reich'."),
+                    "id": string("For update and delete: the entry's id from list, instead of the word."),
+                },
+                "required": ["action"],
+            }),
+        },
+        ToolSpec {
             name: "tidy_folder",
             description: "Sort the files directly in one of the user's folders, usually Downloads, into subfolders by kind (documents, pictures, videos, music, archives, programs...). The user sees the plan and confirms first. Nothing is overwritten or deleted; files still downloading or just changed stay. undo puts the files of the last sort back.",
             schema: json!({
@@ -786,6 +802,10 @@ pub enum Action {
     Forget(Vec<memory::Memory>),
     ListMemory(memory::Filter),
     RecallMemory(memory::Filter),
+    ListPronunciations,
+    LookupPronunciation(String),
+    SavePronunciation(crate::pronunciation::Draft),
+    DeletePronunciation { id: String, word: String },
     Tidy(tidy::Plan),
     UndoTidy,
     PcCheck,
@@ -1008,6 +1028,62 @@ fn today() -> String {
 
 fn optional_str<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The `pronunciation` tool: entries are found by id or word; add and update need a respelling.
+fn prepare_pronunciation<R: Runtime>(app: &AppHandle<R>, input: &Value) -> Result<Prepared, String> {
+    let entries = crate::pronunciation::list(app);
+    prepare_pronunciation_with(&entries, input)
+}
+
+fn prepare_pronunciation_with(entries: &[crate::pronunciation::Entry], input: &Value) -> Result<Prepared, String> {
+    use crate::pronunciation::{self as dictionary, Draft, Language};
+    let safe = |action: Action, title: String| Ok(Prepared { action, risk: Risk::Safe, title, detail: None });
+    let named = optional_str(input, "id").or_else(|| optional_str(input, "word"));
+    let existing = named.and_then(|wanted| dictionary::find_entry(entries, wanted)).cloned();
+    match str_arg(input, "action")? {
+        "list" => safe(Action::ListPronunciations, "Check NOVA's pronunciation dictionary".into()),
+        "lookup" => {
+            let word = str_arg(input, "word")?.to_string();
+            let title = format!("Look up how to say “{word}”");
+            safe(Action::LookupPronunciation(word), title)
+        }
+        action @ ("add" | "update") => {
+            if action == "update" && existing.is_none() {
+                return Err("That word isn't in the pronunciation dictionary. Use add for a new one.".into());
+            }
+            let word = match &existing {
+                Some(entry) => entry.word.clone(),
+                None => str_arg(input, "word")?.to_string(),
+            };
+            let language = match optional_str(input, "language") {
+                Some("de") => Language::De,
+                Some("en") => Language::En,
+                Some(_) => return Err("language is de or en".into()),
+                None => existing.as_ref().map(|e| e.language).unwrap_or_default(),
+            };
+            let respelling = optional_str(input, "respelling").map(str::to_string).or_else(|| existing.as_ref().and_then(|e| e.respelling.clone()));
+            let Some(respelling) = respelling else {
+                return Err("Say how it sounds: respelling, in ordinary letters, e.g. 'Willo Sie-rap-tor'.".into());
+            };
+            // The same sound as before: the IPA stays (it may have been set by hand in Settings).
+            let ipa = existing.as_ref().filter(|e| e.respelling.as_deref() == Some(respelling.as_str()) && e.language == language && !e.ipa.is_empty()).map(|e| e.ipa.clone());
+            let context = optional_str(input, "context").map(str::to_string).or_else(|| existing.as_ref().and_then(|e| e.context.clone()));
+            let draft = dictionary::validate(Draft { id: existing.map(|e| e.id), word, language, respelling: Some(respelling), ipa, context, source: None, heard: None })?;
+            let title = format!("Say “{}” like “{}”", draft.word, draft.respelling.as_deref().unwrap_or_default());
+            safe(Action::SavePronunciation(draft), title)
+        }
+        "delete" => {
+            let entry = existing.ok_or_else(|| if named.is_some() { "That word isn't in the pronunciation dictionary." } else { "Missing “word”" }.to_string())?;
+            Ok(Prepared {
+                title: format!("Delete the pronunciation of “{}”", entry.word),
+                detail: Some("NOVA then says it by the usual rules again.".into()),
+                action: Action::DeletePronunciation { id: entry.id, word: entry.word },
+                risk: Risk::Confirm,
+            })
+        }
+        _ => Err("Choose list, lookup, add, update or delete".into()),
+    }
 }
 
 fn parse_media_action(name: &str) -> Option<(MediaAction, &'static str)> {
@@ -1980,6 +2056,7 @@ Runs with your rights (not as administrator), hidden, for at most a minute. Read
             }
             prepare_memory(app, input)
         }
+        "pronunciation" => prepare_pronunciation(app, input),
         "tidy_folder" => {
             if input["undo"].as_bool().unwrap_or(false) {
                 let count = tidy::last(app).moves.len();
@@ -2953,6 +3030,42 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
             };
             Ok(Outcome { for_model, summary: format!("{} gefunden", found.len()), ..Outcome::default() })
         }
+        Action::ListPronunciations => {
+            let lines: Vec<String> = crate::pronunciation::list(app).iter().map(|e| format!("{} [id {}]", crate::pronunciation::describe(e), e.id)).collect();
+            let for_model = if lines.is_empty() { "The pronunciation dictionary is empty. The user adds words in Settings → Aussprache, or tells you how to say one.".into() } else { lines.join("\n") };
+            Ok(Outcome { for_model, summary: format!("{} words", lines.len()), ..Outcome::default() })
+        }
+        Action::LookupPronunciation(word) => {
+            let entries = crate::pronunciation::list(app);
+            let mut hits: Vec<&crate::pronunciation::Entry> = crate::pronunciation::find_entry(&entries, word).into_iter().collect();
+            if hits.is_empty() {
+                // "Wie spreche ich Willow Ziraptor aus?" may name the word inside a sentence.
+                let found = crate::speech::lexicon::find(word, &entries.iter().map(|e| e.word.as_str()).collect::<Vec<_>>());
+                for hit in found {
+                    if !hits.iter().any(|e| e.id == entries[hit.entry].id) {
+                        hits.push(&entries[hit.entry]);
+                    }
+                }
+            }
+            let for_model = if hits.is_empty() { format!("“{word}” isn't in the pronunciation dictionary: NOVA says it by the usual rules.") } else { hits.iter().map(|e| crate::pronunciation::describe(e)).collect::<Vec<_>>().join("\n") };
+            Ok(Outcome { for_model, summary: format!("{} found", hits.len()), ..Outcome::default() })
+        }
+        Action::SavePronunciation(draft) => {
+            let saved = crate::pronunciation::save(app, draft.clone())?;
+            let mut for_model = format!("Saved: {}. NOVA says it this way from now on; the spelling stays as it is.", crate::pronunciation::describe(&saved.entry));
+            if let Some(note) = &saved.note {
+                for_model.push_str(&format!(" No IPA yet ({note}); the respelling is used meanwhile."));
+            }
+            if !saved.unknown.is_empty() {
+                for_model.push_str(&format!(" The voice has no sound for: {}.", saved.unknown.join(" ")));
+            }
+            let line = format!("{} → {}", saved.entry.word, saved.entry.respelling.as_deref().unwrap_or(&saved.entry.ipa));
+            Ok(Outcome { for_model, summary: "Pronunciation saved".into(), card: Some(auto::facts_card("pronunciation", "How NOVA says it now", vec![line])), image: None })
+        }
+        Action::DeletePronunciation { id, word } => {
+            crate::pronunciation::delete(app, id)?;
+            Ok(Outcome { for_model: format!("Deleted. NOVA says “{word}” by the usual rules again."), summary: "Pronunciation deleted".into(), ..Outcome::default() })
+        }
         Action::Tidy(plan) => {
             let (moved, failed) = tidy::apply(app, plan)?;
             let also = if failed.is_empty() { String::new() } else { format!(" {} couldn't move: {}. Windows' \"access denied\" (os error 5) usually means a security program's ransomware protection guards this folder, so say that the user can allow NOVA there; otherwise the file is probably open.", failed.len(), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; ")) };
@@ -3193,5 +3306,39 @@ mod tests {
         assert_eq!(human_size(5 * 1048576), "5.0 MB");
         assert_eq!(chrono_like(0), "1970-01-01");
         assert_eq!(chrono_like(1_793_577_600_000), "2026-11-02");
+    }
+
+    #[test]
+    fn pronunciations_are_added_looked_up_and_deleted_with_care() {
+        use crate::pronunciation::{validate, upsert, Draft, Language};
+        let mut entries = Vec::new();
+        let draft = validate(Draft { word: "Willow Ziraptor".into(), respelling: Some("Willo Sieraptor".into()), ..Draft::default() }).unwrap();
+        upsert(&mut entries, draft, "vˈɪloː".into(), 1).unwrap();
+        let prepare = |input: Value| prepare_pronunciation_with(&entries, &input);
+
+        let added = prepare(json!({ "action": "add", "word": "Nyx", "respelling": "Nüx", "language": "en", "context": "Katze" })).unwrap();
+        assert_eq!(added.risk, Risk::Safe);
+        let Action::SavePronunciation(draft) = &added.action else { panic!("{:?}", added.action) };
+        assert_eq!((draft.word.as_str(), draft.respelling.as_deref(), draft.language, draft.id.as_deref()), ("Nyx", Some("Nüx"), Language::En, None));
+        assert!(prepare(json!({ "action": "add", "word": "Nyx" })).is_err(), "add needs a respelling");
+        assert!(prepare(json!({ "action": "add", "word": "Nyx", "respelling": "x", "language": "fr" })).is_err());
+
+        // Only the context changes: the stored IPA (perhaps set by hand) stays.
+        let updated = prepare(json!({ "action": "update", "word": "willow ziraptor", "context": "Name" })).unwrap();
+        let Action::SavePronunciation(draft) = &updated.action else { panic!() };
+        assert_eq!((draft.id.as_deref(), draft.ipa.as_deref(), draft.respelling.as_deref(), draft.context.as_deref()), (Some(entries[0].id.as_str()), Some("vˈɪloː"), Some("Willo Sieraptor"), Some("Name")));
+        // A new sound: the IPA is made again.
+        let Action::SavePronunciation(draft) = prepare(json!({ "action": "update", "word": "Willow Ziraptor", "respelling": "Willo Zi-Raptor" })).unwrap().action else { panic!() };
+        assert_eq!(draft.ipa, None);
+        assert!(prepare(json!({ "action": "update", "word": "Unbekannt", "respelling": "x" })).is_err());
+
+        assert_eq!(prepare(json!({ "action": "lookup", "word": "Willow Ziraptor" })).unwrap().action, Action::LookupPronunciation("Willow Ziraptor".into()));
+        assert_eq!(prepare(json!({ "action": "list" })).unwrap().action, Action::ListPronunciations);
+
+        let deleted = prepare(json!({ "action": "delete", "word": "Willow Ziraptor" })).unwrap();
+        assert_eq!(deleted.risk, Risk::Confirm, "deleting asks first");
+        assert_eq!(deleted.action, Action::DeletePronunciation { id: entries[0].id.clone(), word: "Willow Ziraptor".into() });
+        assert!(prepare(json!({ "action": "delete", "word": "Unbekannt" })).is_err());
+        assert!(prepare(json!({ "action": "sing" })).is_err());
     }
 }

@@ -172,7 +172,7 @@ fn rust_owned(key: &str) -> bool {
         return true;
     }
     // SECURITY: "nova.companion" holds the phone allowlist; only the checked companion commands change it.
-    key.starts_with("nova.assistant") || matches!(key, "nova.finder" | "nova.automation" | "nova.memory" | "nova.played" | "nova.tidy.last" | "nova.telemetry" | "nova.companion")
+    key.starts_with("nova.assistant") || matches!(key, "nova.finder" | "nova.automation" | "nova.memory" | "nova.played" | "nova.tidy.last" | "nova.telemetry" | "nova.companion" | "nova.pronunciation")
 }
 
 #[tauri::command]

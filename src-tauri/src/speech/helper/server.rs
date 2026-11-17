@@ -103,9 +103,9 @@ fn serve(engines: &Engines, request: Request, blob: &[u8]) -> Result<(Reply, Vec
             voice(&mut lock(&engines.voice), &spec)?;
             plain(opened())
         }
-        Request::Speak { voice: spec, text, rate } => {
+        Request::Speak { voice: spec, text, rate, lexicon } => {
             let mut slot = lock(&engines.voice);
-            let spoken = voice(&mut slot, &spec)?.synthesize(&text, rate);
+            let spoken = voice(&mut slot, &spec)?.synthesize_with(&text, rate, &lexicon);
             let pcm = spoken.inspect_err(|_| *slot = None)?;
             Ok((Reply::Audio { rate: pcm.rate }, wire::samples_to_bytes(&pcm.samples)))
         }

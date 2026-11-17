@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::wire::{self, Answer, Call, RecognizerSpec, Reply, Request, VoiceSpec};
+use crate::speech::lexicon::Pronunciation;
 use crate::speech::wav::Pcm;
 
 /// The flag that makes nova.exe a speech process instead of the app.
@@ -316,9 +317,14 @@ impl Helper {
     }
 
     pub fn speak(&self, voice: &VoiceSpec, text: &str, rate: f32) -> Result<Pcm, CallError> {
+        self.speak_with(voice, text, rate, &[])
+    }
+
+    /// The same, with the user's pronunciations of words in `text`.
+    pub fn speak_with(&self, voice: &VoiceSpec, text: &str, rate: f32, lexicon: &[Pronunciation]) -> Result<Pcm, CallError> {
         // Loading included (a new process has no voice yet), and long texts on a slow processor.
         let limit = OPEN_LIMIT + Duration::from_millis(250) * text.chars().count() as u32;
-        match self.call(Request::Speak { voice: voice.clone(), text: text.into(), rate }, &[], limit, None)? {
+        match self.call(Request::Speak { voice: voice.clone(), text: text.into(), rate, lexicon: lexicon.to_vec() }, &[], limit, None)? {
             (Reply::Audio { rate }, blob) => {
                 let samples = wire::bytes_to_samples(&blob).map_err(|message| CallError::Failed { message, runtime: false })?;
                 Ok(Pcm { rate, samples })

@@ -28,6 +28,11 @@ const VOCAB: &[(char, i64)] = &[
     ('ʔ', 148), ('ˈ', 156), ('ˌ', 157), ('ː', 158), ('ʰ', 162), ('ʲ', 164), ('↓', 169), ('→', 171), ('↗', 172), ('↘', 173), ('ᵻ', 177),
 ];
 
+/// Whether Kokoro has a token for this phoneme.
+pub fn knows(phoneme: char) -> bool {
+    VOCAB.iter().any(|(c, _)| *c == phoneme)
+}
+
 /// Kokoro tokens for a sentence's phonemes (unknown ones are left out).
 pub fn tokens(phonemes: &str) -> Vec<i64> {
     let table: HashMap<char, i64> = VOCAB.iter().copied().collect();
@@ -107,8 +112,14 @@ impl Kokoro {
 
 impl super::TtsEngine for Kokoro {
     fn synthesize(&mut self, text: &str, rate: f32) -> Result<Pcm, String> {
+        self.synthesize_with(text, rate, &[])
+    }
+
+    fn synthesize_with(&mut self, text: &str, rate: f32, lexicon: &[super::lexicon::Pronunciation]) -> Result<Pcm, String> {
         let rate = if rate.is_finite() { rate.clamp(0.5, 2.0) } else { 1.0 };
-        let sentences = super::phonemize::sentences_composed(&self.espeak, "de", text)?;
+        // Kokoro's table has accents whole ("ç"), as the dictionary stores them.
+        let espeak = &self.espeak;
+        let sentences = super::lexicon::phonemes_with(text, lexicon, |piece| super::phonemize::sentences_composed(espeak, "de", piece))?;
         let pause = (0.2 * SAMPLE_RATE as f32) as usize;
         let mut samples = Vec::new();
         for sentence in sentences.iter().filter(|s| !s.trim().is_empty()) {
