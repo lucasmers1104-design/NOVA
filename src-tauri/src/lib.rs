@@ -13,6 +13,7 @@ mod discord;
 mod relay;
 mod remote;
 mod closing;
+mod control;
 mod documents;
 mod files;
 mod finder;
@@ -64,7 +65,7 @@ pub fn run() {
                 // Visibility is NOVA's decision (tray / background start), not a restored state.
                 .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
                 // The assistant windows are placed by NOVA, relative to the screen they're on.
-                .with_denylist(&[assistant::DOT_LABEL, assistant::PANEL_LABEL, island::ISLAND_LABEL])
+                .with_denylist(&[assistant::DOT_LABEL, assistant::PANEL_LABEL, island::ISLAND_LABEL, control::overlay::GUIDE_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -150,6 +151,7 @@ pub fn run() {
             capture::watch_foreground();
             agent::auto::start(app.handle());
             closing::init(app.handle());
+            control::init(app.handle());
             companion::start(app.handle());
             remote::start(app.handle());
             agent::play::start(app.handle());
@@ -351,6 +353,10 @@ pub fn run() {
             relay::relay_unlink,
             relay::relay_aliases_set,
             remote::remote_status,
+            control::control_status,
+            control::control_configure,
+            control::control_stop,
+            control::overlay::guide_ready,
             remote::remote_configure,
             remote::remote_wol_check,
             remote::remote_wake_key,
@@ -414,6 +420,7 @@ mod tests {
         let main = include_str!("../capabilities/default.json");
         let assistant = include_str!("../capabilities/assistant.json");
         let island = include_str!("../capabilities/island.json");
+        let guide = include_str!("../capabilities/guide.json");
         // Split here so this test doesn't find its own markers first.
         let handlers = names_between(lib, concat!("generate_handler", "!["), "])");
         let declared = names_between(build, "commands(&[", "])");
@@ -421,7 +428,7 @@ mod tests {
         for command in &handlers {
             assert!(declared.contains(command), "{command} is missing from build.rs");
             let permission = format!("\"allow-{}\"", command.replace('_', "-"));
-            assert!(main.contains(&permission) || assistant.contains(&permission) || island.contains(&permission), "{command} is allowed in no capability file");
+            assert!(main.contains(&permission) || assistant.contains(&permission) || island.contains(&permission) || guide.contains(&permission), "{command} is allowed in no capability file");
         }
         for command in &declared {
             assert!(handlers.contains(command), "build.rs declares {command}, which doesn't exist");

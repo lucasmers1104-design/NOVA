@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-guide-ready"
+description = "Enables the guide_ready command without any pre-configured scope."
+commands.allow = ["guide_ready"]
+
+[[permission]]
+identifier = "deny-guide-ready"
+description = "Denies the guide_ready command without any pre-configured scope."
+commands.deny = ["guide_ready"]

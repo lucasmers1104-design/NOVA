@@ -1,0 +1,435 @@
+//! NOVA PC Control (1.13): showing where to click, clicking and typing for the user,
+//! and playing Minecraft on request. The agent's tools (`agent/tools.rs`: show_on_screen,
+//! mouse, game_control) call into here; this module keeps the rules in one place:
+//!
+//! - Nothing happens unnoticed: while NOVA has the mouse and keyboard, a banner over the
+//!   screen says so, the pointer glides visibly, and the marker shows where it clicks.
+//! - The user can always take back control: moving the mouse, clicking or pressing a key
+//!   stops NOVA at once and cancels the request (`input`), and so does "Stopp".
+//! - Control ends with the request: keys are let go, markers and banner disappear.
+//! - Clicks need the user's OK like every other change (agent approval modes); games
+//!   only after the user allowed game control in Settings → Steuerung, only Minecraft,
+//!   and only for a limited time per request.
+
+pub mod input;
+pub mod minecraft;
+pub mod overlay;
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, Runtime};
+
+use crate::agent::pc;
+use crate::storage::Database;
+use overlay::{Mark, MarkKind};
+
+const PREFS_KEY: &str = "nova.control";
+/// What the user sees while NOVA has mouse and keyboard.
+const BANNER: &str = "NOVA steuert Maus und Tastatur · Maus bewegen oder eine Taste drücken stoppt sofort";
+/// The zoomed check of a marker: this many screen pixels around it.
+const ZOOM: i32 = 320;
+/// How long a "click here" marker waits for the user at most.
+pub const MAX_WAIT_SECONDS: u64 = 300;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ControlPrefs {
+    /// NOVA may play Minecraft for the user (off until they turn it on).
+    pub games: bool,
+    /// How long one request may control a game.
+    pub game_minutes: u32,
+}
+
+impl Default for ControlPrefs {
+    fn default() -> Self {
+        ControlPrefs { games: false, game_minutes: 10 }
+    }
+}
+
+pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> ControlPrefs {
+    app.try_state::<Database>()
+        .and_then(|db| db.with(|c| crate::storage::kv_get(c, PREFS_KEY)).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// When the current request started controlling a game.
+static GAME_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wires "the user took back control" to cancelling NOVA's request. Called once at start.
+pub fn init<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    input::on_user_takes_over(move || {
+        crate::agent::cancel_run(&app);
+        overlay::clear(&app);
+    });
+}
+
+/// A new request: nothing from the last one is still stopping it.
+pub fn turn_started() {
+    input::reset();
+}
+
+/// The request is over: control goes back to the user.
+pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
+    input::release_all();
+    input::end_takeover();
+    *lock(&GAME_SINCE) = None;
+    overlay::clear(app);
+}
+
+/// "Stopp" in the panel or by voice.
+pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    input::stop("Stopped by the user. Don't go on unless they ask again.");
+    input::end_takeover();
+    overlay::clear(app);
+}
+
+fn take_over<R: Runtime>(app: &AppHandle<R>) {
+    if !input::in_takeover() {
+        input::begin_takeover();
+    }
+    overlay::banner(app, Some(BANNER.into()));
+}
+
+/// A spot on the screen a tool means, in screen pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+    pub radius: i32,
+    /// For the user: what is there ("“Speichern” (button) in Paint").
+    pub what: String,
+}
+
+/// From x/y in the last screenshot, or an element of a window (exact, via UI Automation).
+pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String> {
+    if let Some(element) = input["element"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
+        let window = input["window"].as_str().ok_or("With element, also give window (from list_windows)")?;
+        let target = pc::pick_window(&pc::windows(), window)?;
+        let kind = input["kind"].as_str().map(str::to_string);
+        let index = input["index"].as_u64().unwrap_or(0) as usize;
+        let (kind, name, left, top, width, height) = crate::shell::with_com(false, || pc::element_bounds(&target, element, kind.as_deref(), index))?;
+        let radius = (width.max(height) / 2 + 10).clamp(16, 140);
+        return Ok(Point { x: left + width / 2, y: top + height / 2, radius, what: format!("“{name}” ({kind}) in {}", target.label) });
+    }
+    let (Some(x), Some(y)) = (input[x_key].as_f64(), input[y_key].as_f64()) else {
+        return Err(format!("Give {x_key} and {y_key} (pixels in your last screenshot) or element and window"));
+    };
+    let geometry = crate::capture::last_geometry().ok_or("Take a screenshot with look_at_screen first: x and y are pixels in it.")?;
+    let (sx, sy) = geometry.to_screen(x, y).ok_or_else(|| format!("({x:.0}, {y:.0}) is outside your last screenshot ({}×{} px)", geometry.image_width, geometry.image_height))?;
+    let radius = (input["radius"].as_f64().unwrap_or(26.0).clamp(10.0, 160.0) * geometry.scale()).round() as i32;
+    Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) in the last screenshot") })
+}
+
+/// The window under a point may take NOVA's clicks: not a terminal (a right-click pastes
+/// and runs there), not a game with anti-cheat, not NOVA itself.
+pub fn may_click(point: &Point) -> Result<String, String> {
+    let Some((hwnd, pid)) = input::window_at(point.x, point.y) else { return Ok("the screen".into()) };
+    if pid == std::process::id() {
+        return Err("That spot is NOVA's own window. NOVA doesn't click itself; the user does that.".into());
+    }
+    let windows = pc::windows();
+    let Some(info) = windows.iter().find(|w| w.hwnd == hwnd) else { return Ok("the desktop".into()) };
+    let label = format!("{} ({})", info.title, info.process);
+    if !pc::accepts_input(&label) {
+        return Err(format!("NOVA doesn't click into {label}: clicks in a terminal can run commands."));
+    }
+    if pc::is_guarded_game(&label) {
+        return Err(format!("NOVA doesn't use the mouse in {label}: anti-cheat can treat that as cheating and ban the account."));
+    }
+    Ok(label)
+}
+
+/// Shows where NOVA will click while the user decides (cleared when the request ends).
+pub fn preview<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str) {
+    overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: None, kind: MarkKind::Click, anchor: overlay::anchor_at(point.x, point.y) }, false);
+}
+
+/// Draws a ring and a crosshair into an RGBA picture.
+pub fn draw_marker(rgba: &mut [u8], width: i32, height: i32, cx: i32, cy: i32, radius: i32) {
+    let mut put = |x: i32, y: i32| {
+        if x >= 0 && y >= 0 && x < width && y < height {
+            let i = ((y * width + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&[255, 40, 70, 255]);
+        }
+    };
+    let r = radius.max(4) as f64;
+    for step in 0..(r * 8.0) as i32 {
+        let a = step as f64 / (r * 8.0) * std::f64::consts::TAU;
+        for t in [-1.0, 0.0, 1.0] {
+            put(cx + ((r + t) * a.cos()).round() as i32, cy + ((r + t) * a.sin()).round() as i32);
+        }
+    }
+    for d in -6..=6 {
+        put(cx + d, cy);
+        put(cx, cy + d);
+    }
+}
+
+/// A close-up of the marked spot (as on screen, with the marker drawn in), so the model
+/// can check it points at the right thing before the user relies on it.
+pub fn zoom(point: &Point) -> Result<String, String> {
+    let (left, top) = (point.x - ZOOM / 2, point.y - ZOOM / 2);
+    let mut rgba = crate::capture::grab(left, top, ZOOM, ZOOM)?;
+    draw_marker(&mut rgba, ZOOM, ZOOM, ZOOM / 2, ZOOM / 2, point.radius.min(ZOOM / 2 - 4));
+    let png = crate::shell::encode_png(ZOOM as u32, ZOOM as u32, &rgba)?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// What a tool hands back: text for the model and maybe a picture.
+pub struct Done {
+    pub text: String,
+    pub image: Option<String>,
+}
+
+/// Visual guidance: marks the spot and, with `wait`, waits for the user's own click there.
+pub fn guide<R: Runtime>(app: &AppHandle<R>, point: &Point, label: &str, step: Option<&str>, wait: bool, timeout: Duration) -> Result<Done, String> {
+    let anchor = overlay::anchor_at(point.x, point.y);
+    overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: Some(label.to_string()), step: step.map(str::to_string), kind: MarkKind::Guide, anchor }, false);
+    if !wait {
+        return Ok(Done {
+            text: format!("Marker shown at {} with the label “{label}”. The attached close-up shows the marked spot (red ring): if it isn't on the right thing, call show_on_screen again with corrected x/y. When it is right, call it with wait: true to wait for the user's click.", point.what),
+            image: zoom(point).ok(),
+        });
+    }
+    let waited = input::wait_for_click(point.x, point.y, point.radius + point.radius / 3 + 8, timeout);
+    overlay::clear_marks(app);
+    Ok(Done {
+        text: match waited {
+            input::Waited::Clicked => "The user clicked the marked spot. Look at the screen again before marking the next step.".into(),
+            input::Waited::Escaped => "The user pressed Esc: they don't want this step now. Stop guiding unless they ask again.".into(),
+            input::Waited::TimedOut => format!("The user didn't click the marked spot within {} seconds. The marker is gone; ask whether they need help with it.", timeout.as_secs()),
+            input::Waited::Stopped => "Stopped by the user.".into(),
+        },
+        image: None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseAction {
+    Click,
+    DoubleClick,
+    RightClick,
+    MiddleClick,
+    Move,
+    Drag,
+    Scroll,
+}
+
+impl MouseAction {
+    pub fn parse(name: &str) -> Option<MouseAction> {
+        Some(match name {
+            "click" => MouseAction::Click,
+            "double_click" => MouseAction::DoubleClick,
+            "right_click" => MouseAction::RightClick,
+            "middle_click" => MouseAction::MiddleClick,
+            "move" => MouseAction::Move,
+            "drag" => MouseAction::Drag,
+            "scroll" => MouseAction::Scroll,
+            _ => return None,
+        })
+    }
+
+    pub fn verb(self) -> &'static str {
+        match self {
+            MouseAction::Click => "Click",
+            MouseAction::DoubleClick => "Double-click",
+            MouseAction::RightClick => "Right-click",
+            MouseAction::MiddleClick => "Middle-click",
+            MouseAction::Move => "Move the mouse to",
+            MouseAction::Drag => "Drag",
+            MouseAction::Scroll => "Scroll at",
+        }
+    }
+}
+
+/// Clicks, drags or scrolls for the user, visibly.
+pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point, to: Option<&Point>, amount: i32) -> Result<Done, String> {
+    may_click(point)?;
+    if let Some(to) = to {
+        may_click(to)?;
+    }
+    take_over(app);
+    overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: None, step: None, kind: MarkKind::Click, anchor: None }, false);
+    let result = match action {
+        MouseAction::Click => input::click(point.x, point.y, input::Button::Left, 1),
+        MouseAction::DoubleClick => input::click(point.x, point.y, input::Button::Left, 2),
+        MouseAction::RightClick => input::click(point.x, point.y, input::Button::Right, 1),
+        MouseAction::MiddleClick => input::click(point.x, point.y, input::Button::Middle, 1),
+        MouseAction::Move => input::move_to(point.x, point.y, Duration::from_millis(300)),
+        MouseAction::Drag => match to {
+            Some(to) => input::drag((point.x, point.y), (to.x, to.y)),
+            None => Err("drag needs to_x and to_y (or to_element)".into()),
+        },
+        MouseAction::Scroll => input::scroll(point.x, point.y, amount.clamp(-30, 30), false),
+    };
+    overlay::clear_marks(app);
+    result?;
+    // The app reacts before the model looks again.
+    std::thread::sleep(Duration::from_millis(250));
+    let done = match action {
+        MouseAction::Drag => format!("Dragged from {} to {}.", point.what, to.map_or("?", |t| t.what.as_str())),
+        MouseAction::Scroll => format!("Scrolled {} notch(es) {} at {}.", amount.abs(), if amount >= 0 { "up" } else { "down" }, point.what),
+        other => format!("{} done at {}.", other.verb(), point.what),
+    };
+    Ok(Done { text: format!("{done} Use look_at_screen to see what happened before the next step."), image: None })
+}
+
+/// Plays Minecraft: runs the steps, then (by default) returns a fresh picture of the game.
+pub fn game<R: Runtime>(app: &AppHandle<R>, steps: &[minecraft::Step], want_view: bool) -> Result<Done, String> {
+    let prefs = prefs(app);
+    if !prefs.games {
+        return Err("Game control is off. The user can allow it under Settings → Steuerung → Spiele steuern. Tell them that.".into());
+    }
+    let started = *lock(&GAME_SINCE).get_or_insert_with(Instant::now);
+    let limit = Duration::from_secs(prefs.game_minutes.clamp(1, 60) as u64 * 60);
+    if started.elapsed() > limit {
+        return Err(format!("NOVA has controlled the game for {} minutes in this request, the limit the user set. Stop and say what you managed; they can ask again to go on.", prefs.game_minutes));
+    }
+    let (hwnd, title, front) = minecraft::find_window()?;
+    if !front && !steps.is_empty() {
+        let info = pc::windows().into_iter().find(|w| w.hwnd == hwnd).ok_or("Minecraft was closed")?;
+        pc::window_action(&pc::Target { hwnd, pid: info.pid, label: format!("{title} (javaw)") }, pc::WindowVerb::Focus)?;
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let options = minecraft::load_options();
+    let mut text = String::new();
+    if !steps.is_empty() {
+        take_over(app);
+        let outcome = minecraft::run(steps, &options, hwnd);
+        // Nothing keeps walking or mining after the step.
+        input::release_all();
+        match outcome {
+            Ok(done) => text.push_str(&format!("Done: {}.", done.join(", "))),
+            Err(error) if input::stopped() => return Err(error),
+            Err(error) => text.push_str(&format!("Stopped early: {error}")),
+        }
+    }
+    let notes = minecraft::bindings_summary(&options);
+    if !notes.is_empty() {
+        text.push_str(&format!(" Note: {notes}."));
+    }
+    let image = if want_view {
+        std::thread::sleep(Duration::from_millis(150));
+        let shot = minecraft::view(app, hwnd)?;
+        text.push_str(&format!(" Game picture attached ({}×{} px; aim takes x and y in it; the crosshair is the center).", shot.width, shot.height));
+        Some(shot.png_base64)
+    } else {
+        None
+    };
+    let left = limit.saturating_sub(started.elapsed()).as_secs() / 60;
+    text.push_str(&format!(" About {left} min of game control left in this request."));
+    Ok(Done { text: text.trim().to_string(), image })
+}
+
+// ---------------------------------------------------------------------------
+// Commands (Settings → Steuerung)
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinecraftInfo {
+    /// options.txt was found.
+    pub installed: bool,
+    pub running: bool,
+    pub sensitivity: f64,
+    pub fov: f64,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlView {
+    pub prefs: ControlPrefs,
+    pub minecraft: MinecraftInfo,
+    pub in_control: bool,
+}
+
+fn view<R: Runtime>(app: &AppHandle<R>) -> ControlView {
+    let options = minecraft::load_options();
+    ControlView {
+        prefs: prefs(app),
+        minecraft: MinecraftInfo {
+            installed: options.from_file,
+            running: minecraft::find_window().is_ok(),
+            sensitivity: options.sensitivity,
+            fov: options.fov,
+            notes: minecraft::bindings_summary(&options),
+        },
+        in_control: input::in_takeover(),
+    }
+}
+
+#[tauri::command]
+pub async fn control_status<R: Runtime>(app: AppHandle<R>) -> Result<ControlView, String> {
+    tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool>, game_minutes: Option<u32>) -> Result<ControlView, String> {
+    let mut next = prefs(&app);
+    if let Some(games) = games {
+        next.games = games;
+    }
+    if let Some(minutes) = game_minutes {
+        next.game_minutes = minutes.clamp(1, 60);
+    }
+    let raw = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+    app.state::<Database>().with(|c| crate::storage::kv_set(c, PREFS_KEY, &raw))?;
+    if !next.games {
+        input::release_all();
+    }
+    tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn control_stop<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    crate::agent::cancel_run(&app);
+    stop(&app);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefs_default_to_no_games() {
+        let prefs: ControlPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs, ControlPrefs { games: false, game_minutes: 10 });
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "games": false, "gameMinutes": 10 }));
+    }
+
+    #[test]
+    fn mouse_actions_parse() {
+        assert_eq!(MouseAction::parse("double_click"), Some(MouseAction::DoubleClick));
+        assert_eq!(MouseAction::parse("tap"), None);
+    }
+
+    #[test]
+    fn the_marker_is_drawn_into_the_close_up() {
+        let (w, h) = (40, 40);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        draw_marker(&mut rgba, w, h, 20, 20, 10);
+        let red = |x: i32, y: i32| rgba[((y * w + x) * 4) as usize] == 255;
+        assert!(red(30, 20) && red(10, 20) && red(20, 30));
+        assert!(red(20, 20), "crosshair in the middle");
+        assert!(!red(0, 0));
+        // Off the picture: no panic.
+        draw_marker(&mut rgba, w, h, -100, -100, 8);
+    }
+
+    #[test]
+    fn points_need_a_screenshot_or_an_element() {
+        let error = resolve(&serde_json::json!({}), "x", "y").unwrap_err();
+        assert!(error.contains("x and y"));
+    }
+}

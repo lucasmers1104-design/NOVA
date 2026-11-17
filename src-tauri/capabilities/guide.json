@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "guide",
+  "description": "NOVA's guide overlay (1.13): a click-through layer that only draws markers and the 'NOVA steuert' banner it is told to show. It can ask what to draw and nothing else: no settings, files, AI or input commands.",
+  "windows": [
+    "guide"
+  ],
+  "permissions": [
+    "core:event:default",
+    "allow-guide-ready"
+  ]
+}

@@ -431,7 +431,7 @@ pub fn page_lines(elements: &[(String, String, Option<String>)]) -> String {
     }
 }
 
-pub use win::{act_on, installed_programs, page_elements, read_window, send_input, show_quietly, startup_programs, steam_folder, use_element, use_page_element, window_action, windows};
+pub use win::{act_on, element_bounds, installed_programs, page_elements, read_window, send_input, show_quietly, startup_programs, steam_folder, use_element, use_page_element, window_action, windows};
 
 #[cfg(windows)]
 mod win {
@@ -921,6 +921,29 @@ mod win {
         Ok(Some(name.clone()))
     }
 
+    /// Where an element is on screen (1.13: pointing at it, clicking it with the mouse):
+    /// (kind, name, left, top, width, height) in physical screen pixels.
+    pub fn element_bounds(target: &Target, name: &str, kind: Option<&str>, nth: usize) -> Result<(String, String, i32, i32, i32, i32), String> {
+        let lower = name.to_lowercase();
+        let found = elements(target)?;
+        let fits = |exact: bool| {
+            found
+                .iter()
+                .filter(|(k, n, ..)| kind.is_none_or(|kind| kind == k) && if exact { n.to_lowercase() == lower } else { n.to_lowercase().contains(&lower) })
+                .collect::<Vec<_>>()
+        };
+        let exact = fits(true);
+        let candidates = if exact.is_empty() { fits(false) } else { exact };
+        let (kind_found, name_found, _, element) = *candidates.get(nth).ok_or_else(|| format!("No element “{name}” in {}. Use read_window to see what's there, or look_at_screen and give x and y.", target.label))?;
+        // SAFETY: COM call on an interface owned here.
+        let rect = unsafe { element.CurrentBoundingRectangle() }.map_err(|e| format!("Windows didn't say where “{name_found}” is: {e}"))?;
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        if width <= 0 || height <= 0 {
+            return Err(format!("“{name_found}” isn't visible right now (scrolled away or collapsed)."));
+        }
+        Ok((kind_found.clone(), name_found.clone(), rect.left, rect.top, width, height))
+    }
+
     /// Presses a button, selects a tab or item, flips a checkbox, or fills a field.
     pub fn use_element(target: &Target, name: &str, kind: Option<&str>, nth: usize, text: Option<&str>) -> Result<String, String> {
         let lower = name.to_lowercase();
@@ -1033,6 +1056,7 @@ mod win {
     pub fn send_input(_: &Target, _: &[Combo], _: u32, _: Option<&str>) -> Result<u32, String> { Err(NO.into()) }
     pub fn read_window(_: &Target) -> Result<Vec<(String, String, Option<String>)>, String> { Err(NO.into()) }
     pub fn use_element(_: &Target, _: &str, _: Option<&str>, _: usize, _: Option<&str>) -> Result<String, String> { Err(NO.into()) }
+    pub fn element_bounds(_: &Target, _: &str, _: Option<&str>, _: usize) -> Result<(String, String, i32, i32, i32, i32), String> { Err(NO.into()) }
     pub fn act_on(_: &Target, _: &dyn Fn(&[(String, String, Option<String>)]) -> Option<usize>, _: Option<&str>) -> Result<Option<String>, String> { Err(NO.into()) }
     pub fn show_quietly(_: &Target, _: bool) -> Result<(), String> { Err(NO.into()) }
     pub fn installed_programs() -> Vec<(String, u64, Option<String>)> { Vec::new() }

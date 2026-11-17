@@ -1,0 +1,169 @@
+/* NOVA's guide overlay (guide.html): transparent, click-through, over one display.
+ * Red on purpose (user spec: "gut sichtbarer roter Kreis und/oder Pfeil"), with a dark
+ * halo so it reads on light and dark apps and in games. */
+:root {
+  color-scheme: dark;
+  --guide-red: #ff3355;
+  --guide-halo: rgba(0, 0, 0, 0.45);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: "Inter Variable", "Segoe UI Variable Text", system-ui, sans-serif;
+  user-select: none;
+  pointer-events: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.guide-root {
+  position: fixed;
+  inset: 0;
+}
+
+.guide-svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.guide-ring {
+  fill: none;
+  stroke: var(--guide-red);
+  stroke-width: 4;
+  filter: drop-shadow(0 0 3px var(--guide-halo)) drop-shadow(0 0 10px rgba(255, 51, 85, 0.55));
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: guide-pulse 1.6s ease-in-out infinite;
+}
+
+.guide-ring--click {
+  stroke-dasharray: 8 6;
+  animation: guide-spin 6s linear infinite;
+}
+
+.guide-glow {
+  fill: rgba(255, 51, 85, 0.1);
+}
+
+.guide-cross {
+  stroke: var(--guide-red);
+  stroke-width: 2;
+}
+
+.guide-arrow {
+  fill: none;
+  stroke: var(--guide-red);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 2px var(--guide-halo));
+}
+
+.guide-head {
+  fill: var(--guide-red);
+}
+
+.guide-bubble {
+  position: absolute;
+  max-width: 260px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: rgba(24, 24, 30, 0.88);
+  border: 1px solid rgba(255, 51, 85, 0.65);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.35;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  backdrop-filter: blur(14px);
+  animation: guide-in 180ms ease-out;
+}
+
+.guide-bubble[data-side="left"] {
+  transform: translateX(-100%);
+}
+
+.guide-bubble[data-vertical="above"] {
+  translate: 0 -100%;
+}
+
+.guide-step {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #ff8fa3;
+}
+
+.guide-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(24, 24, 30, 0.9);
+  border: 1px solid rgba(255, 51, 85, 0.7);
+  color: #fff;
+  font-size: 13.5px;
+  white-space: nowrap;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.guide-banner-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--guide-red);
+  animation: guide-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes guide-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes guide-spin {
+  to {
+    stroke-dashoffset: -56;
+  }
+}
+
+@keyframes guide-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes guide-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guide-ring,
+  .guide-ring--click,
+  .guide-banner-dot,
+  .guide-bubble {
+    animation: none;
+  }
+}

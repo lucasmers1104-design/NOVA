@@ -4,6 +4,7 @@
 //! images stay in memory for the conversation only.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,53 @@ pub struct Screenshot {
     pub png_base64: String,
     pub width: u32,
     pub height: u32,
+    /// Where the picture sits on the virtual desktop (1.13): image pixels back to screen pixels.
+    pub geometry: Geometry,
+}
+
+/// The area a screenshot shows, in physical virtual-desktop pixels, and the size the
+/// model saw it in. NOVA 1.13's pointing, clicking and aiming tools take coordinates in
+/// the model's picture and map them back with this.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub image_width: u32,
+    pub image_height: u32,
+}
+
+impl Geometry {
+    /// A point in the picture → the screen pixel it shows; `None` outside the picture.
+    pub fn to_screen(&self, ix: f64, iy: f64) -> Option<(i32, i32)> {
+        let inside = ix.is_finite() && iy.is_finite() && ix >= 0.0 && iy >= 0.0 && ix <= self.image_width as f64 && iy <= self.image_height as f64;
+        if !inside || self.image_width == 0 || self.image_height == 0 {
+            return None;
+        }
+        let sx = self.x as f64 + ix * self.width as f64 / self.image_width as f64;
+        let sy = self.y as f64 + iy * self.height as f64 / self.image_height as f64;
+        let right = (self.x + self.width as i32 - 1) as f64;
+        let bottom = (self.y + self.height as i32 - 1) as f64;
+        Some((sx.round().min(right) as i32, sy.round().min(bottom) as i32))
+    }
+
+    /// Screen pixels per picture pixel.
+    pub fn scale(&self) -> f64 {
+        if self.image_width == 0 { 1.0 } else { self.width as f64 / self.image_width as f64 }
+    }
+}
+
+/// The last screenshot's geometry: what "x, y" in the pointing tools refer to.
+static LAST_SHOT: Mutex<Option<Geometry>> = Mutex::new(None);
+
+pub fn last_geometry() -> Option<Geometry> {
+    *LAST_SHOT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn remember(geometry: Geometry) {
+    *LAST_SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(geometry);
 }
 
 /// Averages blocks of pixels so the longest edge is at most `max_edge`.
@@ -204,7 +252,7 @@ mod win {
     }
 
     /// Renders one window, even if it's partly covered (not when minimized).
-    pub fn capture_window(raw: isize) -> Result<(Vec<u8>, u32, u32), String> {
+    pub fn capture_window(raw: isize) -> Result<(Vec<u8>, u32, u32, i32, i32), String> {
         let window = hwnd(raw);
         // SAFETY: GDI objects are released before returning; out pointers are valid.
         unsafe {
@@ -243,7 +291,7 @@ mod win {
                 let start = ((row * width + cx) * 4) as usize;
                 cropped.extend_from_slice(&pixels[start..start + (cw * 4) as usize]);
             }
-            Ok((cropped, cw as u32, ch as u32))
+            Ok((cropped, cw as u32, ch as u32, outer.left + cx, outer.top + cy))
         }
     }
 }
@@ -412,7 +460,7 @@ fn own_windows<R: Runtime>(app: &AppHandle<R>) -> Vec<isize> {
 /// Takes the screenshot. Blocking (a few hundred milliseconds); call off the UI thread.
 #[cfg(windows)]
 pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult<Screenshot> {
-    let (rgba, width, height, label) = match target {
+    let (rgba, width, height, label, x, y) = match target {
         Target::Screen { index } => {
             let all = displays(app);
             let display = *all.get(*index).ok_or("That display isn't connected anymore")?;
@@ -421,7 +469,7 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
             let pixels = win::capture_rect(display.x, display.y, display.width as i32, display.height as i32);
             win::exclude_from_capture(&own, false);
             let label = if all.len() == 1 { "Your screen".to_string() } else { format!("Display {}", index + 1) };
-            (pixels?, display.width, display.height, label)
+            (pixels?, display.width, display.height, label, display.x, display.y)
         }
         Target::All => {
             let all = displays(app);
@@ -431,18 +479,53 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
             let pixels = win::capture_rect(x, y, width, height);
             win::exclude_from_capture(&own, false);
             let label = if all.len() == 1 { "Your screen".to_string() } else { format!("All {} displays ({})", all.len(), arrangement(&all)) };
-            (pixels?, width as u32, height as u32, label)
+            (pixels?, width as u32, height as u32, label, x, y)
         }
         Target::Window => {
             let raw = previous_window().ok_or("NOVA doesn't know which window you were using. Click it and open NOVA AI again.")?;
             let title = win::window_title(raw).unwrap_or_else(|| "Window".into());
-            let (pixels, width, height) = win::capture_window(raw)?;
-            (pixels, width, height, title)
+            let (pixels, width, height, x, y) = win::capture_window(raw)?;
+            (pixels, width, height, title, x, y)
         }
     };
-    let (scaled, w, h) = downscale(&rgba, width, height, MAX_EDGE);
+    finish(rgba, width, height, label, x, y, MAX_EDGE)
+}
+
+/// Scales, encodes and remembers where the picture is on screen.
+#[cfg(windows)]
+fn finish(rgba: Vec<u8>, width: u32, height: u32, label: String, x: i32, y: i32, max_edge: u32) -> CommandResult<Screenshot> {
+    let (scaled, w, h) = downscale(&rgba, width, height, max_edge);
     let png = crate::shell::encode_png(w, h, &scaled)?;
-    Ok(Screenshot { label, png_base64: base64::engine::general_purpose::STANDARD.encode(png), width: w, height: h })
+    let geometry = Geometry { x, y, width, height, image_width: w, image_height: h };
+    remember(geometry);
+    Ok(Screenshot { label, png_base64: base64::engine::general_purpose::STANDARD.encode(png), width: w, height: h, geometry })
+}
+
+/// A rectangle of the screen as the user sees it (1.13: a game's picture, which
+/// `PrintWindow` can't render for OpenGL and DirectX windows). NOVA's own windows are left out.
+#[cfg(windows)]
+pub fn capture_area<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, height: i32, label: &str, max_edge: u32) -> CommandResult<Screenshot> {
+    let own = own_windows(app);
+    win::exclude_from_capture(&own, true);
+    let pixels = win::capture_rect(x, y, width, height);
+    win::exclude_from_capture(&own, false);
+    finish(pixels?, width.max(0) as u32, height.max(0) as u32, label.to_string(), x, y, max_edge)
+}
+
+#[cfg(not(windows))]
+pub fn capture_area<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i32, _height: i32, _label: &str, _max_edge: u32) -> CommandResult<Screenshot> {
+    Err("Screenshots require Windows".into())
+}
+
+/// Full-resolution pixels (RGBA) of a small screen area, for the zoomed check of a marker.
+#[cfg(windows)]
+pub fn grab(x: i32, y: i32, width: i32, height: i32) -> CommandResult<Vec<u8>> {
+    win::capture_rect(x, y, width, height)
+}
+
+#[cfg(not(windows))]
+pub fn grab(_x: i32, _y: i32, _width: i32, _height: i32) -> CommandResult<Vec<u8>> {
+    Err("Screenshots require Windows".into())
 }
 
 #[cfg(not(windows))]
@@ -492,6 +575,19 @@ mod tests {
         assert_eq!(bounds(&stacked), Some((0, -1080, 1920, 2160)));
         assert!(arrangement(&stacked).contains("Display 2 middle top"));
         assert_eq!(bounds(&[]), None);
+    }
+
+    #[test]
+    fn picture_points_map_back_to_the_screen() {
+        // A 3840×2160 display left of the main one, shown to the model as 1568×882.
+        let g = Geometry { x: -3840, y: 0, width: 3840, height: 2160, image_width: 1568, image_height: 882 };
+        assert_eq!(g.to_screen(0.0, 0.0), Some((-3840, 0)));
+        assert_eq!(g.to_screen(784.0, 441.0), Some((-1920, 1080)));
+        assert_eq!(g.to_screen(1568.0, 882.0), Some((-1, 2159)));
+        assert_eq!(g.to_screen(1569.0, 10.0), None);
+        assert_eq!(g.to_screen(-1.0, 10.0), None);
+        assert_eq!(g.to_screen(f64::NAN, 10.0), None);
+        assert!((g.scale() - 3840.0 / 1568.0).abs() < 1e-9);
     }
 
     #[test]

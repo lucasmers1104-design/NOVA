@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
-import { Activity, AudioLines, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
+import { Activity, AudioLines, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Shortcut, SHORTCUTS } from "@/app/shortcuts";
 import { NovaMark } from "@/components/brand/NovaMark";
@@ -32,6 +32,7 @@ import { NavigationSettings } from "./NavigationSettings";
 import { PerformanceSettings } from "./PerformanceSettings";
 import { useRecordChanges } from "./recent";
 import { RemoteSettings } from "./RemoteSettings";
+import { ControlSettings } from "./ControlSettings";
 import { FIELD, REVEAL_SETTINGS_EVENT, SettingsSection } from "./SettingsLayout";
 import { SettingsOverview } from "./SettingsOverview";
 import { SettingsSearch } from "./SettingsSearch";
@@ -80,6 +81,7 @@ const GROUPS: readonly SettingsGroup[] = [
       { id: "integrations", label: "Integrationen", icon: Plug, hint: "Wetter, Nachrichten, Kalender" },
       { id: "system", label: "System", icon: Activity, hint: "Wie oft Live-Werte neu gelesen werden" },
       { id: "performance", label: "Leistung", icon: MemoryStick, hint: "Arbeitsspeicher messen und freigeben" },
+      { id: "control", label: "Steuerung", icon: MousePointerClick, hint: "Zeigen, klicken, Minecraft spielen" },
       { id: "remote", label: "Fernsteuerung", icon: MonitorSmartphone, hint: "Vom Handy aus starten und herunterfahren" },
       { id: "shortcuts", label: "Tastenkürzel", icon: Keyboard, hint: "Was überall in NOVA funktioniert" },
     ],
@@ -157,6 +159,11 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Arbeitsspeicher", section: "performance", words: "ram speicher memory verbrauch leistung performance mb" },
   { label: "Hauptfenster beim Schließen freigeben", section: "performance", words: "ram speicher tray schließen fenster leistung" },
   { label: "NOVA-AI-Fenster freigeben nach", section: "performance", words: "ram speicher panel assistent leerlauf leistung" },
+  { label: "Zeig mir, wo ich klicken muss", section: "control", words: "visual guidance zeigen markieren kreis pfeil overlay anleitung hilfe klicken wo" },
+  { label: "Klick das für mich an", section: "control", words: "maus klicken mouse click tastatur keyboard steuern übernehmen" },
+  { label: "Stoppen", section: "control", words: "stop abbrechen kontrolle zurück notstopp" },
+  { label: "Spiele steuern", section: "control", words: "game control minecraft spielen bäume fällen zocken spiel steuern" },
+  { label: "Höchstens pro Auftrag", section: "control", words: "zeitlimit minuten dauer spiel" },
   { label: "Fernsteuerung", section: "remote", words: "remote control handy phone herunterfahren ausschalten neustart shutdown restart companion fernbedienung" },
   { label: "Mit Fingerabdruck bestätigen", section: "remote", words: "fingerprint biometrie bestätigung sicherheit herunterfahren" },
   { label: "Vorwarnzeit", section: "remote", words: "grace countdown warnung herunterfahren abbrechen" },
@@ -350,6 +357,8 @@ function Section({ id, onOpen, search, searching }: SectionProps) {
       return <PerformanceSettings />;
     case "remote":
       return <RemoteSettings />;
+    case "control":
+      return <ControlSettings />;
     case "shortcuts":
       return <ShortcutsSection />;
     case "privacy":
