@@ -39,7 +39,7 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         // Questions, status and looking: free.
         Search(_) | List(_) | SystemInfo | LookAtScreen(_) | ListTasks { .. } | NowPlaying | TaskManager | InstalledPrograms | ListWindows | ListGames
         | GameSettings { .. } | FindJunk | ListInstalledGames | ListTimers | Weather(_) | InternetSpeed | YoutubeSearch(_) | YoutubeChannel(_)
-        | YoutubeAbout(_) | ListAudioApps | ListOutputs | ListRoutines | ListWatchers | ListMemory | PcCheck | GameTime | RecentLoad | VirusScanStatus
+        | YoutubeAbout(_) | ListAudioApps | ListOutputs | ListRoutines | ListWatchers | ListMemory(_) | RecallMemory(_) | PcCheck | GameTime | RecentLoad | VirusScanStatus
         | ReadWebpage(_) | RelayChannels => Tier::Free,
         // Chosen by the user as free (2026-11-08): music controls, timers, websites.
         Media { .. } | SetTimer { .. } | CancelTimers(_) | OpenUrl(_) => Tier::Free,
@@ -76,7 +76,7 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         | CompleteTask(_) | AddNote { .. } | AddProject(_) | SpotifySearch(_) | EndProcess { .. } | Window { .. } | ReadWindow(_) | SendInput { .. }
         | UseElement { .. } | SpotifyPlay { .. } | SpotifyPlayFromLibrary(_) | SpotifyLibrary | ChangeGameSettings { .. } | RestoreGameSettings(_)
         | VirusScan(_) | CleanUp { .. } | Uninstall { .. } | Power { .. } | ReadClipboard | CopyToClipboard(_) | YoutubePlay(_) | YoutubeKey(_)
-        | SetAudioApp { .. } | SetOutput(_) | RunRoutine(_) | StopWatching(_) | Remember(_) | Forget(_) | Tidy(_) | UndoTidy | ReadFile { .. }
+        | SetAudioApp { .. } | SetOutput(_) | RunRoutine(_) | StopWatching(_) | Remember(_) | UpdateMemory(_) | Forget(_) | Tidy(_) | UndoTidy | ReadFile { .. }
         | BrowserRead(_) | Clip { .. } | SendClip(_) | DiscordSend(_) | RelaySend { .. } | RelayAnnounce { .. } => Tier::Approve,
         // Never from the phone: lasting automation (a setting), changes to the Spotify
         // account, and working websites (buying and signing in can't be ruled out in code).
@@ -116,6 +116,8 @@ mod tests {
         assert_eq!(tier(&Action::Delete(PathBuf::from("C:/x")), &[]), Tier::Approve);
         assert_eq!(tier(&Action::EndProcess { name: "steam".into(), pids: vec![1], force: false }, &[]), Tier::Approve);
         assert_eq!(tier(&Action::ReadClipboard, &[]), Tier::Approve);
+        assert_eq!(tier(&Action::RecallMemory(Default::default()), &[]), Tier::Free);
+        assert_eq!(tier(&Action::UpdateMemory(Default::default()), &[]), Tier::Approve);
     }
 
     #[test]

@@ -1,12 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brain, CalendarClock, Eye, Play, Plus, Trash2, Workflow } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { Brain, CalendarClock, Eye, Play, Trash2, Workflow } from "lucide-react";
+import { type ReactNode, useEffect } from "react";
 import { Page, PageHeader } from "@/components/layout/PageHeader";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Switch } from "@/components/ui/Switch";
-import { agentStatus, configureAgent } from "@/features/nova-assistant/api";
-import type { AgentStatus } from "@/features/nova-assistant/types";
+import { MemoryManager } from "@/features/memory/MemoryManager";
 import { notifyError } from "@/features/notifications/store";
 import { callNative, isDesktop } from "@/lib/native";
 import { useSettings } from "@/stores/settings";
@@ -46,14 +44,7 @@ interface Automation {
   routines: Routine[];
   watchers: Watcher[];
 }
-interface Note {
-  id: string;
-  text: string;
-}
-
 const AUTOMATION_KEY = ["automation"] as const;
-const MEMORY_KEY = ["memory"] as const;
-const AGENT_KEY = ["routines", "agent"] as const;
 const CHANGED_EVENT = "automation://changed";
 
 const STEP_LABELS: Record<string, string> = {
@@ -138,16 +129,12 @@ export default function RoutinesPage() {
   const client = useQueryClient();
   const use24Hour = useSettings((s) => s.use24HourClock);
   const automation = useQuery({ queryKey: AUTOMATION_KEY, queryFn: () => callNative<Automation>("automation_list") });
-  const notes = useQuery({ queryKey: MEMORY_KEY, queryFn: () => callNative<Note[]>("memory_list") });
-  const agent = useQuery({ queryKey: AGENT_KEY, queryFn: agentStatus });
-  const [note, setNote] = useState("");
 
   // NOVA saves these from a conversation in another window.
   useEffect(() => {
     if (!isDesktop()) return;
     const stop = listen(CHANGED_EVENT, () => {
       void client.invalidateQueries({ queryKey: AUTOMATION_KEY });
-      void client.invalidateQueries({ queryKey: MEMORY_KEY });
     });
     return () => void stop.then((unlisten) => unlisten());
   }, [client]);
@@ -155,23 +142,8 @@ export default function RoutinesPage() {
   const run = useMutation({ mutationFn: (id: string) => callNative<void>("automation_run", { id }), onError: (error) => notifyError("The routine didn't run", error) });
   const deleteRoutine = useMutation({ mutationFn: (id: string) => callNative<void>("automation_delete_routine", { id }), onError: (error) => notifyError("Couldn't delete it", error) });
   const stopWatcher = useMutation({ mutationFn: (id: string) => callNative<void>("automation_delete_watcher", { id }), onError: (error) => notifyError("Couldn't stop it", error) });
-  const deleteNote = useMutation({ mutationFn: (id: string) => callNative<void>("memory_delete", { id }), onError: (error) => notifyError("Couldn't delete it", error) });
-  const addNote = useMutation({ mutationFn: (text: string) => callNative<Note>("memory_add", { text }), onSuccess: () => setNote(""), onError: (error) => notifyError("Couldn't save it", error) });
-  const setMemory = useMutation({
-    // Fresh: auto mode or the voice may have changed in NOVA's window since this page asked.
-    mutationFn: async (memory: boolean) => configureAgent({ ...(await agentStatus()).prefs, memory }),
-    onSuccess: (status: AgentStatus) => client.setQueryData(AGENT_KEY, status),
-    onError: (error) => notifyError("Couldn't change it", error),
-  });
-
-  const submitNote = (event: FormEvent) => {
-    event.preventDefault();
-    if (note.trim()) addNote.mutate(note);
-  };
   const routines = automation.data?.routines ?? [];
   const watchers = automation.data?.watchers ?? [];
-  const remembered = notes.data ?? [];
-  const memoryOn = agent.data?.prefs.memory ?? true;
 
   return (
     <Page>
@@ -242,35 +214,11 @@ export default function RoutinesPage() {
           )}
         </Section>
 
-        <Section
-          icon={<Brain size={17} aria-hidden />}
-          title="What NOVA remembers"
-          hint="Kept on this PC, and sent to your AI provider with each new conversation."
-          action={<Switch label="NOVA remembers things" checked={memoryOn} disabled={!agent.data} onChange={(on) => setMemory.mutate(on)} />}
-        >
-          {memoryOn && (
-            <form onSubmit={submitNote} className="mb-2 flex gap-2">
-              <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={300} placeholder="Add something, e.g. “Mein Hauptspiel ist Fortnite”" aria-label="Something for NOVA to remember" className="h-9 min-w-0 flex-1 rounded-[10px] border border-line bg-white/[0.04] px-3 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent/60" />
-              <Button size="sm" variant="secondary" type="submit" icon={<Plus size={13} aria-hidden />} disabled={!note.trim() || addNote.isPending}>
-                Add
-              </Button>
-            </form>
-          )}
-          {remembered.length === 0 ? (
-            <Empty>{memoryOn ? "Nothing yet. Tell NOVA “Merk dir, dass …”, and it shows up here." : "Memory is off. NOVA doesn't save anything new, and what's listed isn't used."}</Empty>
-          ) : (
-            <ul className="space-y-1">
-              {remembered.map((entry) => (
-                <li key={entry.id} className="group flex items-center gap-2 rounded-[10px] px-2 py-1.5 hover:bg-white/[0.04]">
-                  <span className="min-w-0 flex-1 text-[13px] leading-snug text-fg select-text">{entry.text}</span>
-                  <IconButton label={`Forget: ${entry.text}`} size="sm" onClick={() => deleteNote.mutate(entry.id)}>
-                    <Trash2 size={14} aria-hidden />
-                  </IconButton>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
+        <div className="xl:col-span-2">
+          <Section icon={<Brain size={17} aria-hidden />} title="Gedächtnis" hint="Was NOVA sich aus euren Gesprächen merkt, nach Projekten getrennt. Bleibt auf diesem PC; an deinen KI-Anbieter geht nur, was gerade passt.">
+            <MemoryManager />
+          </Section>
+        </div>
       </div>
     </Page>
   );

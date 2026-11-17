@@ -255,6 +255,51 @@ pub const MIGRATIONS: &[Migration] = &[
             ends_round INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX idx_discord_closing_messages ON discord_closing_messages(closing_id);
+        "#,
+    },
+    Migration {
+        version: 7,
+        name: "memories",
+        sql: r#"
+        -- NOVA's long-term memory (agent/memory). Replaces the "nova.memory" list in settings.
+        CREATE TABLE memories (
+            id          TEXT PRIMARY KEY NOT NULL,
+            text        TEXT NOT NULL,
+            -- preference | idea | decision | feature | task | project | fact
+            kind        TEXT NOT NULL DEFAULT 'fact',
+            project_id  TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            pinned      INTEGER NOT NULL DEFAULT 0,
+            -- chat (the model saved it) | manual (the user typed it)
+            source      TEXT NOT NULL DEFAULT 'chat',
+            created_at  INTEGER NOT NULL,
+            updated_at  INTEGER NOT NULL,
+            used_at     INTEGER,
+            uses        INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX idx_memories_project ON memories(project_id);
+
+        -- Kept in sync by the triggers below. The id is a column rather than the rowid:
+        -- a table without INTEGER PRIMARY KEY may get new rowids on VACUUM.
+        CREATE VIRTUAL TABLE memories_fts USING fts5(id UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2');
+        CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts (id, text) VALUES (new.id, new.text);
+        END;
+        CREATE TRIGGER memories_fts_delete AFTER DELETE ON memories BEGIN
+            DELETE FROM memories_fts WHERE id = old.id;
+        END;
+        CREATE TRIGGER memories_fts_update AFTER UPDATE OF text ON memories BEGIN
+            UPDATE memories_fts SET text = new.text WHERE id = old.id;
+        END;
+
+        -- The old notes move over with their ids and dates. They were things that always
+        -- went into the system prompt, so they stay there as preferences.
+        INSERT OR IGNORE INTO memories (id, text, kind, source, created_at, updated_at)
+            SELECT json_extract(note.value, '$.id'), substr(trim(json_extract(note.value, '$.text')), 1, 600), 'preference', 'chat',
+                   coalesce(json_extract(note.value, '$.at'), 0), coalesce(json_extract(note.value, '$.at'), 0)
+            FROM settings, json_each(CASE WHEN json_valid(settings.value) AND json_type(settings.value) = 'array' THEN settings.value ELSE '[]' END) AS note
+            WHERE settings.key = 'nova.memory'
+              AND json_type(note.value, '$.id') = 'text' AND json_type(note.value, '$.text') = 'text' AND trim(json_extract(note.value, '$.text')) <> '';
+        DELETE FROM settings WHERE key = 'nova.memory';
     "#,
     },
 ];
@@ -329,6 +374,8 @@ mod tests {
             "plugin_storage",
             "discord_closings",
             "discord_closing_messages",
+            "memories",
+            "memories_fts",
         ] {
             assert!(table_exists(&conn, table), "missing table {table}");
         }
@@ -356,6 +403,40 @@ mod tests {
         let kept: i64 = conn.query_row("SELECT count(*) FROM settings", [], |r| r.get(0)).unwrap();
         assert_eq!(kept, 1);
         assert!(table_exists(&conn, "tasks"));
+    }
+
+    #[test]
+    fn moves_the_old_memory_notes_into_their_table() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = MIGRATIONS.iter().position(|m| m.name == "memories").unwrap();
+        migrate_with(&mut conn, &MIGRATIONS[..before]).unwrap();
+        let notes = r#"[{"id":"mem-1","text":"Mag Fortnite","at":1700000000000},{"id":"mem-2","text":"  ","at":5},{"id":"mem-3","text":"Nennt den PC Rechenknecht","at":1700000001000},{"text":"no id"}]"#;
+        conn.execute("INSERT INTO settings VALUES ('nova.memory', ?1, 0)", [notes]).unwrap();
+
+        migrate(&mut conn).unwrap();
+        let rows: Vec<(String, String, String, i64)> = conn
+            .prepare("SELECT id, text, kind, created_at FROM memories ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, vec![("mem-1".into(), "Mag Fortnite".into(), "preference".into(), 1_700_000_000_000), ("mem-3".into(), "Nennt den PC Rechenknecht".into(), "preference".into(), 1_700_000_001_000)]);
+        let gone: i64 = conn.query_row("SELECT count(*) FROM settings WHERE key = 'nova.memory'", [], |r| r.get(0)).unwrap();
+        assert_eq!(gone, 0);
+        // The triggers indexed them on the way in.
+        let found: String = conn.query_row("SELECT id FROM memories_fts WHERE memories_fts MATCH 'rechenknecht'", [], |r| r.get(0)).unwrap();
+        assert_eq!(found, "mem-3");
+    }
+
+    #[test]
+    fn a_broken_memory_setting_doesnt_block_the_upgrade() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = MIGRATIONS.iter().position(|m| m.name == "memories").unwrap();
+        migrate_with(&mut conn, &MIGRATIONS[..before]).unwrap();
+        conn.execute("INSERT INTO settings VALUES ('nova.memory', 'not json', 0)", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), latest_version());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
-import { Activity, AudioLines, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
+import { Activity, AudioLines, Brain, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, MousePointerClick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Shortcut, SHORTCUTS } from "@/app/shortcuts";
 import { NovaMark } from "@/components/brand/NovaMark";
@@ -10,6 +10,7 @@ import { Kbd } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FOCUSABLE } from "@/components/ui/Dialog";
 import { Switch } from "@/components/ui/Switch";
+import { MemorySettings } from "@/features/memory/MemoryManager";
 import { AgentSettings, AssistantHistoryCard, FinderSettings } from "@/features/nova-assistant/AgentSettings";
 import { SpeechSettings } from "@/features/nova-assistant/SpeechSettings";
 import { AssistantSettings } from "@/features/nova-assistant/AssistantSettings";
@@ -66,6 +67,7 @@ const GROUPS: readonly SettingsGroup[] = [
     sections: [
       { id: "assistant-brain", label: "Modell & Stimme", icon: AudioLines, hint: "Welche KI antwortet und wie sie klingt" },
       { id: "wake", label: "Hey NOVA & Klatschen", icon: Ear, hint: "NOVA ohne Hände wecken" },
+      { id: "memory", label: "Gedächtnis", icon: Brain, hint: "Was NOVA sich merkt, nach Projekten" },
       { id: "games", label: "Spiele & Clips", icon: Clapperboard, hint: "„Clip das“ und deine Clips" },
       { id: "assistant", label: "Der NOVA-Punkt", icon: Sparkles, hint: "Aussehen, Platz und Tastenkürzel" },
       { id: "finder", label: "NOVA Finder", icon: FolderSearch, hint: "Welche Ordner NOVA durchsucht" },
@@ -132,6 +134,9 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Nach dem Wecken", section: "wake", words: "after waking zuhören öffnen" },
   { label: "Ton beim Wecken", section: "wake", words: "sound chime ton klang" },
   { label: "Auch in Spielen", section: "wake", words: "also in games spiele fortnite vollbild" },
+  { label: "NOVA merkt sich Dinge", section: "memory", words: "memory gedächtnis erinnern erinnerungen merken remember vergessen" },
+  { label: "Erinnerungen", section: "memory", words: "memories gedächtnis suchen bearbeiten löschen projekte ideen wünsche" },
+  { label: "Etwas hinzufügen", section: "memory", words: "merk dir hinzufügen notiz add memory" },
   { label: "Clip das!", section: "games", words: "clip clips aufnahme aufnehmen video replay spiele gaming ffmpeg" },
   { label: "Deine Clips", section: "games", words: "your clips ordner videos folder" },
   { label: "Discord", section: "games", words: "discord jungs schicken teilen webhook relay bot kanal" },
@@ -335,6 +340,8 @@ function Section({ id, onOpen, search, searching }: SectionProps) {
       return <AssistantSettings />;
     case "wake":
       return <WakeSettings />;
+    case "memory":
+      return <MemorySettings />;
     case "games":
       return <GamesSettings />;
     case "assistant-brain":

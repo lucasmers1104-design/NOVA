@@ -71,6 +71,8 @@
     "allow-memory-list",
     "allow-memory-add",
     "allow-memory-delete",
+    "allow-memory-update",
+    "allow-memory-search",
     "allow-ai-key-status",
     "allow-ai-key-set",
     "allow-ai-key-delete",

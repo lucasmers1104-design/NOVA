@@ -242,6 +242,8 @@ pub fn run() {
             agent::memory::memory_list,
             agent::memory::memory_add,
             agent::memory::memory_delete,
+            agent::memory::memory_update,
+            agent::memory::memory_search,
             ai::ai_key_status,
             ai::ai_key_set,
             ai::ai_key_delete,
