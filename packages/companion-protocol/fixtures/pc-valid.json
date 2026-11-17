@@ -14,5 +14,9 @@
   { "type": "tasks", "id": "p-13", "ts": 1762600000000, "items": [{ "taskId": "t-3", "text": "Starte Spotify", "state": "scheduled", "runAt": "2026-11-08 18:30", "createdAt": 1762600000000 }] },
   { "type": "error", "id": "p-14", "ts": 1762600000000, "code": "busy", "message": "NOVA is busy", "replyTo": "t-1" },
   { "type": "device.revoked", "id": "p-15", "ts": 1762600000000 },
-  { "type": "call.action", "id": "p-16", "ts": 1762600000000, "callId": "0|com.google.android.dialer|1|null|10045", "action": "decline" }
+  { "type": "call.action", "id": "p-16", "ts": 1762600000000, "callId": "0|com.google.android.dialer|1|null|10045", "action": "decline" },
+  { "type": "power.result", "id": "p-17", "ts": 1762600000000, "replyTo": "pw-1", "action": "shutdown", "ok": true, "state": "stopping", "message": "Dein PC fährt in 30 Sekunden herunter.", "uptime": 5400, "graceSeconds": 30, "pcName": "GAMING-PC" },
+  { "type": "power.result", "id": "p-18", "ts": 1762600000000, "replyTo": "pw-2", "action": "status", "ok": true, "state": "online", "message": "Dein PC ist an.", "uptime": 60, "graceSeconds": 0, "pcName": "GAMING-PC" },
+  { "type": "remote.config", "id": "p-19", "ts": 1762600000000, "enabled": true, "relay": "https://nova.example.com", "mailbox": "0123abcd", "wake": { "mac": "AA:BB:CC:DD:EE:FF", "broadcast": ["192.168.178.255"] }, "needsProof": true },
+  { "type": "remote.config", "id": "p-20", "ts": 1762600000000, "enabled": false, "relay": null, "mailbox": null, "wake": null, "needsProof": false }
 ]

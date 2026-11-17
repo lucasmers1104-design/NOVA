@@ -3,7 +3,7 @@
 
 import { CompanionError, Connection, type Identity, newId, pairWithPc, type PairResult, type SocketFactory, type SocketLike } from "@nova/companion-protocol/client";
 import { approvalProof } from "@nova/companion-protocol/crypto";
-import type { ApprovalRequest, PairingCode, PcMessage, PhoneMessage, Schedule, TaskCreate } from "@nova/companion-protocol";
+import type { ApprovalRequest, PairingCode, PcMessage, PhoneMessage, PowerCommand, PowerResult, Schedule, TaskCreate } from "@nova/companion-protocol";
 import { parsePairingCode } from "@nova/companion-protocol";
 import { addTask, applyMessage, emptyState, noticeTitle } from "@nova/companion-protocol/state";
 import { parseHostInput } from "@nova/companion-protocol/app";
@@ -16,7 +16,8 @@ import { setHapticsEnabled } from "./haptics";
 import { clockOffset, dueForwards, errorText, mergeHosts, pruneHidden, queueForward, reconcileChat, rememberApp, retryDelay, taskText, trimScreenshots, type Waiting } from "./logic";
 import { notify } from "./notify";
 import { applyPhoneSettings, callSnapshot, DEFAULT_PHONE_SETTINGS, handleCallAction, loadPhoneSettings, type PhoneSettings, savePhoneSettings, startPhoneBridge } from "./phone";
-import { approvalKey, forgetPc, identity, loadPc, loadState, type PairedPc, savePc, type SavedState, saveKeys, saveState } from "./storage";
+import { remoteFrom, type SavedRemote } from "./remote-logic";
+import { approvalKey, forgetPc, identity, loadClockOffset, loadPc, loadRemote, loadState, type PairedPc, saveClockOffset, savePc, saveRemote, type SavedState, saveKeys, saveState } from "./storage";
 import { toast } from "./toast";
 import { useUpdates } from "./updates";
 
@@ -35,6 +36,8 @@ interface Store extends SavedState {
   retryAt: number | null;
   /** The PC accepted a pairing whose keys still wait for the fingerprint (`finishPairing`). */
   pairingPending: boolean;
+  /** How to reach the PC for remote control (NOVA 1.12.2+); kept while the PC is off. `null`: the PC never said. */
+  remote: SavedRemote | null;
   init(): Promise<void>;
   setSettings(patch: Partial<PhoneSettings>): Promise<void>;
   /** Adds a PC address typed by hand; `false` if it isn't a local network address. */
@@ -55,6 +58,12 @@ interface Store extends SavedState {
   refresh(): Promise<void>;
   /** For the background task: reach the PC, hand over what waits, listen for `listenMs`, save. */
   sync(listenMs: number): Promise<void>;
+  /** The local connection to the PC is open right now. */
+  connected(): boolean;
+  /** Learns the PC's clock from a message it sent at `pcTs` (e.g. an answer through the relay). */
+  learnClock(pcTs: number): void;
+  /** Sends a power command on the local connection; resolves with the PC's `power.result`. */
+  sendPower(command: PowerCommand): Promise<PowerResult>;
   hideTask(taskId: string): void;
   unhideTask(taskId: string): void;
   forget(): Promise<void>;
@@ -66,6 +75,7 @@ const HEARTBEAT_MS = 30_000;
 /** The PC answers a status request at once; silence for this long means the line is dead. */
 const REPLY_MS = 10_000;
 const APPROVAL_REPLY_MS = 8000;
+const POWER_REPLY_MS = 10_000;
 const REFRESH_MS = 2500;
 /** Screenshots kept in memory, newest first; each is up to 4 MB. */
 const KEEP_SCREENSHOTS = 4;
@@ -89,6 +99,16 @@ const answers = new Map<string, { requestId: string; settle: (error: Error | nul
 /** Approvals the user was already told about; the PC repeats open ones on every connect. */
 const announced = new Set<string>();
 let refreshing: (() => void)[] = [];
+/** Power commands waiting for the PC's answer, by message id. Each answer counts once. */
+const powerWaiters = new Map<string, (outcome: PowerResult | Error) => void>();
+
+function settlePower(id: string, outcome: PowerResult | Error): boolean {
+  const settle = powerWaiters.get(id);
+  if (!settle) return false;
+  powerWaiters.delete(id);
+  settle(outcome);
+  return true;
+}
 
 /** User-facing reasons, in the app's words. */
 export function failureText(error: unknown): string {
@@ -220,6 +240,19 @@ export const useCompanion = create<Store>((set, get) => {
       void handleCallAction(message);
       return;
     }
+    if (message.type === "remote.config") {
+      const remote = remoteFrom(message);
+      set({ remote });
+      void saveRemote(remote);
+      return;
+    }
+    if (message.type === "power.result") {
+      // Answers nobody waits for any more (late, or repeated) are dropped.
+      settlePower(message.replyTo, message);
+      return;
+    }
+    // A refused power command: the waiting screen says why, no toast on top.
+    if (message.type === "error" && message.replyTo && settlePower(message.replyTo, new Error(errorText(message.code, message.message)))) return;
     // The PC speaks English; the chat shows its refusals in the app's words.
     const shown = message.type === "error" ? { ...message, message: errorText(message.code, message.message) } : message;
     let next: Partial<Store> = applyMessage(get(), shown);
@@ -232,6 +265,7 @@ export const useCompanion = create<Store>((set, get) => {
           replyTimer = null;
         }
         next.clockOffset = clockOffset(get().clockOffset, message.ts, now);
+        if (next.clockOffset !== get().clockOffset) void saveClockOffset(next.clockOffset);
         const pc = get().pc;
         if (pc && pc.pcName !== message.pcName) {
           next.pc = { ...pc, pcName: message.pcName };
@@ -337,6 +371,7 @@ export const useCompanion = create<Store>((set, get) => {
         answers.delete(id);
         answer.settle(new Error("Dein PC ist nicht erreichbar."));
       }
+      for (const id of [...powerWaiters.keys()]) settlePower(id, new Error("Die Verbindung zu deinem PC ist abgerissen, bevor er geantwortet hat."));
       // What the PC said about itself is no longer true: no stale "läuft" on the start screen.
       if (get().pc) set({ link: "offline", status: null, latency: null });
       scheduleRetry();
@@ -413,11 +448,13 @@ export const useCompanion = create<Store>((set, get) => {
     clockOffset: 0,
     retryAt: null,
     pairingPending: false,
+    remote: null,
 
     init() {
       starting ??= (async () => {
-        const [pc, state, settings] = await Promise.all([loadPc(), loadState(), loadPhoneSettings()]);
-        set({ ...state, pc, settings, ready: true, link: pc ? "offline" : "unpaired" });
+        const [pc, state, settings, remote, offset] = await Promise.all([loadPc(), loadState(), loadPhoneSettings(), loadRemote(), loadClockOffset()]);
+        set({ clockOffset: offset });
+        set({ ...state, pc, settings, remote: pc ? remote : null, ready: true, link: pc ? "offline" : "unpaired" });
         applySettings(settings);
         startPhoneBridge(forward, sawApp);
         AppState.addEventListener("change", (now) => {
@@ -505,8 +542,8 @@ export const useCompanion = create<Store>((set, get) => {
       connection?.close();
       announced.clear();
       waiting = [];
-      set({ ...emptyState, hiddenTasks: [], pc, link: "offline", pairingPending: false, latency: null, retryAt: null });
-      await saveState(saved());
+      set({ ...emptyState, hiddenTasks: [], pc, link: "offline", pairingPending: false, latency: null, retryAt: null, remote: null });
+      await Promise.all([saveState(saved()), saveRemote(null)]);
       failures = 0;
       void connect();
     },
@@ -595,6 +632,29 @@ export const useCompanion = create<Store>((set, get) => {
       await flush();
     },
 
+    connected() {
+      return Boolean(connection?.open);
+    },
+
+    learnClock(pcTs) {
+      const offset = clockOffset(get().clockOffset, pcTs, Date.now());
+      if (offset === get().clockOffset) return;
+      set({ clockOffset: offset });
+      void saveClockOffset(offset);
+    },
+
+    sendPower(command) {
+      return new Promise<PowerResult>((resolve, reject) => {
+        const timer = setTimeout(() => settlePower(command.id, new Error("Dein PC hat nicht rechtzeitig geantwortet.")), POWER_REPLY_MS);
+        powerWaiters.set(command.id, (outcome) => {
+          clearTimeout(timer);
+          if (outcome instanceof Error) reject(outcome);
+          else resolve(outcome);
+        });
+        if (!transmit(command)) settlePower(command.id, new Error("Dein PC ist nicht erreichbar."));
+      });
+    },
+
     hideTask(taskId) {
       if (get().hiddenTasks.includes(taskId)) return;
       set({ hiddenTasks: [...get().hiddenTasks, taskId] });
@@ -617,7 +677,7 @@ export const useCompanion = create<Store>((set, get) => {
       waiting = [];
       announced.clear();
       await forgetPc();
-      set({ ...emptyState, hiddenTasks: [], pc: null, link: "unpaired", latency: null, retryAt: null, pairingPending: false });
+      set({ ...emptyState, hiddenTasks: [], pc: null, link: "unpaired", latency: null, retryAt: null, pairingPending: false, remote: null });
     },
   };
 });

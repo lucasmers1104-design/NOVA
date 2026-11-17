@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-closing-delete"
+description = "Enables the closing_delete command without any pre-configured scope."
+commands.allow = ["closing_delete"]
+
+[[permission]]
+identifier = "deny-closing-delete"
+description = "Denies the closing_delete command without any pre-configured scope."
+commands.deny = ["closing_delete"]

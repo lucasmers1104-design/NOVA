@@ -24,6 +24,8 @@ pub enum Target {
     Screen { index: usize },
     /// The window the user was working in before opening NOVA AI.
     Window,
+    /// Every display at once, side by side as they are arranged (1.12.2).
+    All,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -357,6 +359,41 @@ pub fn targets<R: Runtime>(app: &AppHandle<R>) -> Targets {
     Targets { screens, window }
 }
 
+/// A display's rectangle in virtual-screen pixels, by its index (0 = first).
+pub fn display_rect<R: Runtime>(app: &AppHandle<R>, index: usize) -> Option<(i32, i32, i32, i32)> {
+    displays(app).get(index).map(|d| (d.x, d.y, d.width as i32, d.height as i32))
+}
+
+/// How many displays are connected.
+pub fn display_count<R: Runtime>(app: &AppHandle<R>) -> usize {
+    displays(app).len()
+}
+
+/// The box around every display, in virtual-screen pixels: (x, y, width, height).
+fn bounds(all: &[Display]) -> Option<(i32, i32, i32, i32)> {
+    let left = all.iter().map(|d| d.x).min()?;
+    let top = all.iter().map(|d| d.y).min()?;
+    let right = all.iter().map(|d| d.x + d.width as i32).max()?;
+    let bottom = all.iter().map(|d| d.y + d.height as i32).max()?;
+    Some((left, top, right - left, bottom - top))
+}
+
+/// "Display 1 (main) left, Display 2 right": where each display is in an "all displays" picture.
+fn arrangement(all: &[Display]) -> String {
+    let Some((left, top, width, height)) = bounds(all) else { return String::new() };
+    all.iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let cx = (d.x - left) as f64 + d.width as f64 / 2.0;
+            let cy = (d.y - top) as f64 + d.height as f64 / 2.0;
+            let column = if cx < width as f64 / 3.0 { "left" } else if cx > width as f64 * 2.0 / 3.0 { "right" } else { "middle" };
+            let row = if all.len() > 1 && height as f64 > d.height as f64 * 1.5 { if cy < height as f64 / 2.0 { " top" } else { " bottom" } } else { "" };
+            format!("Display {}{} {column}{row}", i + 1, if d.primary { " (main)" } else { "" })
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The screen the user is looking at.
 pub fn current_target<R: Runtime>(app: &AppHandle<R>) -> Target {
     let all = displays(app);
@@ -385,6 +422,16 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
             win::exclude_from_capture(&own, false);
             let label = if all.len() == 1 { "Your screen".to_string() } else { format!("Display {}", index + 1) };
             (pixels?, display.width, display.height, label)
+        }
+        Target::All => {
+            let all = displays(app);
+            let (x, y, width, height) = bounds(&all).ok_or("No display is connected")?;
+            let own = own_windows(app);
+            win::exclude_from_capture(&own, true);
+            let pixels = win::capture_rect(x, y, width, height);
+            win::exclude_from_capture(&own, false);
+            let label = if all.len() == 1 { "Your screen".to_string() } else { format!("All {} displays ({})", all.len(), arrangement(&all)) };
+            (pixels?, width as u32, height as u32, label)
         }
         Target::Window => {
             let raw = previous_window().ok_or("NOVA doesn't know which window you were using. Click it and open NOVA AI again.")?;
@@ -436,7 +483,20 @@ mod tests {
     }
 
     #[test]
+    fn all_displays_form_one_box_and_say_where_each_is() {
+        let d = |x, y, primary| Display { x, y, width: 1920, height: 1080, primary };
+        let three = [d(0, 0, true), d(1920, 0, false), d(-1920, 0, false)];
+        assert_eq!(bounds(&three), Some((-1920, 0, 5760, 1080)));
+        assert_eq!(arrangement(&three), "Display 1 (main) middle, Display 2 right, Display 3 left");
+        let stacked = [d(0, 0, true), d(0, -1080, false)];
+        assert_eq!(bounds(&stacked), Some((0, -1080, 1920, 2160)));
+        assert!(arrangement(&stacked).contains("Display 2 middle top"));
+        assert_eq!(bounds(&[]), None);
+    }
+
+    #[test]
     fn targets_serialize_with_a_kind_tag() {
+        assert_eq!(serde_json::to_value(Target::All).unwrap(), serde_json::json!({ "kind": "all" }));
         assert_eq!(serde_json::to_value(Target::Screen { index: 1 }).unwrap(), serde_json::json!({ "kind": "screen", "index": 1 }));
         assert_eq!(serde_json::from_value::<Target>(serde_json::json!({ "kind": "window" })).unwrap(), Target::Window);
     }

@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { daySummary, greeting } from "../../src/logic";
+import { usePower } from "../../src/power";
+import { homeLine } from "../../src/remote-logic";
 import { useCompanion } from "../../src/store";
 import { CHROME_FONT_SCALE, fonts, radius, space, TAB_BAR_ROOM, themed, type TintName, TOUCH, useTheme } from "../../src/theme";
 import { toast } from "../../src/toast";
@@ -87,6 +89,8 @@ export default function StartScreen() {
   const send = useCompanion((s) => s.send);
   const refresh = useCompanion((s) => s.refresh);
   const update = useUpdates((s) => (s.phase === "available" || s.phase === "ready" ? s.release : null));
+  const remote = useCompanion((s) => s.remote);
+  const remoteView = usePower((s) => s.view);
   const linkColor = useLinkColor(link);
   const now = useNow(5000);
   const [refreshing, setRefreshing] = useState(false);
@@ -192,6 +196,15 @@ export default function StartScreen() {
             <Icon name="chevron" size={18} color={colors.subtle} />
           </Card>
         )}
+
+        <Card label="PC-Fernsteuerung öffnen" onPress={() => router.push("/remote")} style={styles.row}>
+          <IconTile name="power" tint={online ? "green" : "slate"} />
+          <View style={styles.rowText}>
+            <Text variant="headline">PC-Fernsteuerung</Text>
+            <Text variant="footnote">{homeLine(remoteView, online && status !== null, remote)}</Text>
+          </View>
+          <Icon name="chevron" size={18} color={colors.subtle} />
+        </Card>
 
         {online && status?.media && (
           <>

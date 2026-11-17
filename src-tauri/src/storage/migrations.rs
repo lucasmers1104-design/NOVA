@@ -227,6 +227,36 @@ pub const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        version: 6,
+        name: "discord closing rounds",
+        sql: r#"
+        -- "Bevor ich gehe: Möchte mir noch jemand etwas mitteilen?" (closing.rs). Only text:
+        -- the audio is thrown away once it is transcribed.
+        CREATE TABLE discord_closings (
+            id         TEXT PRIMARY KEY NOT NULL,
+            server     TEXT NOT NULL,
+            channel    TEXT NOT NULL,
+            started_at INTEGER NOT NULL,
+            ended_at   INTEGER,
+            state      TEXT NOT NULL,
+            detail     TEXT,
+            informed   INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE discord_closing_messages (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            closing_id TEXT NOT NULL REFERENCES discord_closings(id) ON DELETE CASCADE,
+            user_id    TEXT NOT NULL,
+            speaker    TEXT NOT NULL,
+            said_at    INTEGER NOT NULL,
+            seconds    REAL NOT NULL,
+            text       TEXT NOT NULL,
+            ends_round INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX idx_discord_closing_messages ON discord_closing_messages(closing_id);
+    "#,
+    },
 ];
 
 #[cfg(test)]
@@ -297,6 +327,8 @@ mod tests {
             "file_index_fts",
             "plugins",
             "plugin_storage",
+            "discord_closings",
+            "discord_closing_messages",
         ] {
             assert!(table_exists(&conn, table), "missing table {table}");
         }

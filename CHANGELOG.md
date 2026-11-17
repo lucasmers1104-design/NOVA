@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.12.2 — 2026-11-16
+
+### Fixed
+- **Lyrics on Nova Island**: for songs the free lyrics database doesn't know (such as „Cowboy Freestyle“), the island showed a faded, half cut-off line instead of a clear message. It now says plainly that there is no text for this song, or that it couldn't be loaded.
+
+### Added
+- **Your phone as the PC's remote control**: NOVA Companion shuts your PC down, restarts it, says whether it is on and since when („Ist mein PC noch an?“), and calls a planned shutdown off, at home and on the road. On the road it goes through your NOVA-Relay: NOVA only connects out to it, nothing on your router has to be opened, and the relay carries sealed messages it can neither read nor fake. Shutting down and restarting need your fingerprint on the phone (you can switch that off), Windows warns 30 seconds before (you choose up to five minutes) so someone at the PC can still stop it, and each command works once and only for two minutes. The phone says „fährt herunter“ only once Windows really took the order, and „aus“ only once the PC is gone. Turn it on under Settings → Fernsteuerung.
+- **Start your PC from the phone (Wake-on-LAN)**: at home the phone wakes the PC by itself; on the road a small wake helper on a device that is always on at home (a Raspberry Pi, a NAS) does it, set up with one key from Settings → Fernsteuerung (tools/nova-wake). A check there shows whether the network card and Windows are ready and what to switch on, and the phone explains what is missing when the PC doesn't come up.
+- **„Ausgewogen“, between manual and auto**: in NOVA's window the first button now switches how NOVA asks. Manuell asks before anything that does something on the PC, as before. Ausgewogen looks, reads and creates without asking (screenshots, reading windows, files and web pages, new documents, folders, tasks and notes, sleep), and still asks before everything that matters: sending to Discord, deleting, moving, ending programs, typing and clicking in apps, changing settings, shutting down and PowerShell. Auto asks about nothing but PowerShell, at your own risk. Also under Settings → Modell & Stimme → Wann NOVA fragt.
+- **All your displays**: with two or three monitors NOVA looks at the one you mean („Schau auf Bildschirm 2“), at all of them at once, and moves windows to another display („Schieb Discord auf den zweiten Bildschirm“).
+- **NOVA can use PowerShell**: for what no other tool does, such as looking up a setting or a log, checking the network, renaming many files or installing a program with winget. You always see the exact command and allow it first, in every mode, also in Auto. It runs with your rights (never as administrator), hidden, for at most a minute, and never from the phone. Commands that wipe drives, switch off protection, read passwords or run code from the internet are refused.
+- „Wie viele sind im Discord?“ and „Ist jemand im Call?“: NOVA now says who is in a call right now, live, without asking first.
+- „Fahr meinen PC herunter“, „Starte meinen PC neu“ and „Ist mein PC noch an?“ work by voice on the PC as before, and now also typed in the phone's chat, which opens the remote control.
+- **NOVA asks before it leaves a Discord call**: after an announcement NOVA says „Bevor ich gehe: Möchte mir noch jemand etwas mitteilen? Wenn ihr fertig mit eurer Nachricht seid, sagt bitte einfach: Das war's.“, listens, writes down what each person says with their name, and leaves on its own once someone says „Das war's“ (or „Ich bin fertig“, „Mehr hab ich nicht“ and the like), after 30 seconds of silence or after two minutes at most. The messages are in the Discord tab under Abschlussnachrichten, with server, channel and time. NOVA adds that it writes along, records only people who heard that, understands them with its offline speech recognition on your PC and throws the audio away right after. Needs the offline recognizer and the updated relay; settings in the Discord tab.
+
 ## 1.12.1 — 2026-11-15
 
 ### Changed

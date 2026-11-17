@@ -245,10 +245,25 @@ pub async fn send(channel_id: &str, content: &str) -> Result<String, String> {
     Ok(channel)
 }
 
-/// Plays a WAV announcement in a call: `channel_id`, or the busiest call. Returns where it played.
-pub async fn announce(channel_id: Option<&str>, wav: Vec<u8>) -> Result<String, String> {
+/// Where an announcement played, and the closing round the bot keeps open after it (`stay`).
+#[derive(Debug, Clone)]
+pub struct Announced {
+    /// "Lobby (Zocken)".
+    pub place: String,
+    pub session: Option<String>,
+    pub server: String,
+    pub channel: String,
+}
+
+/// Plays a WAV announcement in a call: `channel_id`, or the busiest call. With `stay` the bot
+/// stays for a closing round (closing.rs) instead of leaving.
+pub async fn announce_with(channel_id: Option<&str>, wav: Vec<u8>, stay: bool) -> Result<Announced, String> {
     let (base, key) = connection()?;
-    let query = channel_id.map(|id| format!("?channelId={id}")).unwrap_or_default();
+    let mut query: Vec<String> = channel_id.map(|id| format!("channelId={id}")).into_iter().collect();
+    if stay {
+        query.push("stay=1".into());
+    }
+    let query = if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) };
     let response = crate::http::client()
         .post(format!("{base}/v1/voice/announce{query}"))
         .header(reqwest::header::AUTHORIZATION, format!("Bearer {key}"))
@@ -260,9 +275,81 @@ pub async fn announce(channel_id: Option<&str>, wav: Vec<u8>) -> Result<String, 
         .send()
         .await
         .map_err(crate::http::describe)?;
-    let channel = finish(response).await?["channel"].as_str().unwrap_or("the call").to_string();
+    let answer = finish(response).await?;
     note_used(Kind::Voice);
-    Ok(channel)
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    Ok(Announced {
+        place: text(&answer["channel"]).unwrap_or_else(|| "the call".into()),
+        // Only a session id the relay could really have made: 16 hex digits.
+        session: text(&answer["session"]).filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+        server: text(&answer["server"]["name"]).unwrap_or_default(),
+        channel: text(&answer["voice"]["name"]).unwrap_or_default(),
+    })
+}
+
+fn session_path(session: &str, action: &str) -> Result<String, String> {
+    if session.len() != 16 || !session.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("That isn't a closing round of the relay.".into());
+    }
+    Ok(format!("/v1/voice/sessions/{session}/{action}"))
+}
+
+/// Sends audio to a closing round's route and waits for the relay's answer.
+async fn session_audio(session: &str, action: &str, query: &str, wav: Option<Vec<u8>>, timeout: Duration) -> Result<Value, String> {
+    let (base, key) = connection()?;
+    let path = session_path(session, action)?;
+    let mut call = crate::http::client().post(format!("{base}{path}{query}")).header(reqwest::header::AUTHORIZATION, format!("Bearer {key}")).headers(dev_header()).timeout(timeout);
+    call = match wav {
+        Some(wav) => call.header(reqwest::header::CONTENT_TYPE, "audio/wav").body(wav),
+        None => call.body(Vec::new()),
+    };
+    finish(call.send().await.map_err(crate::http::describe)?).await
+}
+
+/// Plays the closing question; from then on the relay records who heard it. Returns how many did.
+pub async fn closing_ask(session: &str, wav: Vec<u8>, silence: u64, max: u64) -> Result<u64, String> {
+    let answer = session_audio(session, "ask", &format!("?silence={silence}&max={max}"), Some(wav), Duration::from_secs(60)).await?;
+    Ok(answer["informed"].as_u64().unwrap_or(0))
+}
+
+/// What was said since `after`, waiting up to `wait` seconds for something new.
+pub async fn closing_poll(session: &str, after: u64, wait: u64) -> Result<Value, String> {
+    let (base, key) = connection()?;
+    let path = session_path(session, "poll")?;
+    let response = crate::http::client()
+        .get(format!("{base}{path}?after={after}&wait={wait}"))
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {key}"))
+        .headers(dev_header())
+        .timeout(Duration::from_secs(wait + 20))
+        .send()
+        .await
+        .map_err(crate::http::describe)?;
+    finish(response).await
+}
+
+/// Ends the round: the farewell if there is one, then the bot leaves.
+pub async fn closing_end(session: &str, farewell: Option<Vec<u8>>) -> Result<(), String> {
+    session_audio(session, "end", "", farewell, Duration::from_secs(60)).await.map(|_| ())
+}
+
+/// Address and key, for remote control (remote/mod.rs).
+pub(crate) fn saved_connection() -> Option<(String, String)> {
+    saved()
+}
+
+/// A key's id, the 8 hex digits after "nova_": the relay's mailbox for this PC.
+pub fn key_id(key: &str) -> Option<String> {
+    plausible_key(key).then(|| key.trim()[5..13].to_string())
+}
+
+/// A JSON request with this PC's key (remote control). `timeout` covers long polls.
+pub(crate) async fn call(method: reqwest::Method, path: &str, body: Option<Value>, timeout: Duration) -> Result<Value, String> {
+    let (base, key) = connection()?;
+    let mut call = crate::http::client().request(method, format!("{base}{path}")).header(reqwest::header::AUTHORIZATION, format!("Bearer {key}")).timeout(timeout);
+    if let Some(body) = body {
+        call = call.header(reqwest::header::CONTENT_TYPE, "application/json").body(body.to_string());
+    }
+    finish(call.send().await.map_err(crate::http::describe)?).await
 }
 
 /// The calls with people in them, from the relay's channel list: "Lobby (Zocken)".
@@ -276,6 +363,21 @@ pub fn busy_calls(channels: &Value) -> Vec<String> {
         }
     }
     calls
+}
+
+/// The calls with people in them and how many: "Lobby (Zocken): 3 people".
+pub async fn live_calls() -> Result<Vec<String>, String> {
+    let channels = get("/v1/channels").await?;
+    let mut calls = Vec::new();
+    for server in channels["servers"].as_array().into_iter().flatten() {
+        for voice in server["voice"].as_array().into_iter().flatten() {
+            let people = voice["people"].as_u64().unwrap_or(0);
+            if people > 0 {
+                calls.push(format!("{} ({}): {people} {}", voice["name"].as_str().unwrap_or("?"), server["name"].as_str().unwrap_or("?"), if people == 1 { "person" } else { "people" }));
+            }
+        }
+    }
+    Ok(calls)
 }
 
 /// Before speaking into "the busiest call": with several calls going, the user has to say which.
@@ -315,6 +417,7 @@ pub async fn relay_set<R: Runtime>(app: AppHandle<R>, address: String, key: Stri
     if address.is_empty() {
         credentials::delete(URL_TARGET)?;
         credentials::delete(KEY_TARGET)?;
+        crate::remote::changed(&app);
         return Ok(status(&app));
     }
     if !valid_url(address) {
@@ -325,6 +428,7 @@ pub async fn relay_set<R: Runtime>(app: AppHandle<R>, address: String, key: Stri
     }
     credentials::set(URL_TARGET, &base_url(address))?;
     credentials::set(KEY_TARGET, key)?;
+    crate::remote::changed(&app);
     Ok(status(&app))
 }
 
@@ -379,6 +483,14 @@ mod tests {
         assert!(!valid_url("https://nova.example.com/?x=1"));
         assert!(!valid_url("nova.example.com"));
         assert_eq!(base_url("https://nova.example.com/"), "https://nova.example.com");
+    }
+
+    #[test]
+    fn the_mailbox_is_the_keys_id() {
+        assert_eq!(key_id(&format!("nova_0123abcd_{}", "a".repeat(43))).as_deref(), Some("0123abcd"));
+        assert_eq!(key_id("sk-123"), None);
+        assert!(session_path("0123456789abcdef", "poll").unwrap().ends_with("/0123456789abcdef/poll"));
+        assert!(session_path("../keys", "poll").is_err());
     }
 
     #[test]

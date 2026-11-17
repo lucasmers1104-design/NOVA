@@ -10,7 +10,8 @@
     "./crypto": "./src/crypto.ts",
     "./client": "./src/client.ts",
     "./state": "./src/state.ts",
-    "./app": "./src/app.ts"
+    "./app": "./src/app.ts",
+    "./remote": "./src/remote.ts"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

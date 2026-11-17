@@ -189,8 +189,10 @@ export interface AgentPrefs {
   language: string;
   /** The microphone opens again after a reply to a spoken request. */
   keepListening: boolean;
-  /** Tools run without asking first, at the user's own risk. */
+  /** Tools run without asking first, at the user's own risk. Wins over `balanced`. */
   autoMode: boolean;
+  /** "Ausgewogen": everyday things run without asking, important ones are still asked (1.12.2). */
+  balanced?: boolean;
   /** NOVA keeps notes about the user between conversations. */
   memory: boolean;
 }

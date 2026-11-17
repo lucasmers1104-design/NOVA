@@ -13,6 +13,12 @@
   "requestId": "r-1",
   "expiresAt": 1762600120000,
   "plaintext": "{\"type\":\"status.get\",\"id\":\"s-1\",\"ts\":1}",
+  "command": {
+    "id": "c-1",
+    "action": "shutdown",
+    "ts": 1762600000000
+  },
+  "remoteNonce": "CQkJCQkJCQkJCQkJ",
   "expected": {
     "devicePub": "pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk",
     "deviceEphPub": "zo060cy2M-x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk",
@@ -24,6 +30,13 @@
     "down": "YC7sEULjird9013tB37Ba9tpXHAVp_0Wrgv8k1ar8Vk",
     "upFrame0": "AAAAAAAAAADEI0q772pehOndlYtg0m_CbS660WKwFj0ZMigYd7KSMOvq_gkTbUseeGGyGwSin6Qe5Ahs6QGq",
     "downFrame1": "AAAAAAAAAAFMx0UdBciZLOe6ZHQ7btD1uW-druZ83T4vJYd8gyfMTK8mSLoUEKxwMtd_mxLoMxo24gdsjaAh",
-    "approvalProof": "ZzU2UiJOb35MQdvNC6_2u6sLE5tx_pqZzx0eY89E6DQ"
+    "approvalProof": "ZzU2UiJOb35MQdvNC6_2u6sLE5tx_pqZzx0eY89E6DQ",
+    "remoteUp": "4kR8yN7TDTOIynawDX7dVxKcVcV5wkzLUIMw3qSAkxc",
+    "remoteDown": "FI01Wbw3xTS4KlMN03XHq-zqxPOlJMpXd7PmYS0RRzg",
+    "remoteToken": "gsRGo5FGgembJLT3DHc492-VCjJqVyrVkT9yreCNDPA",
+    "remoteTokenSha256": "56d248e4c7d50dc3ecd3fb782803affd3bb596236f167cd8a171dc626de7c14a",
+    "remoteBoxUp": "CQkJCQkJCQkJCQkJDGa7rU5QMIHzjWesmKOAsi2doSKKhrbSMqpLuVcAWtIOhePSDtanu2lbawWiL4HVTtZw4MpRRg",
+    "remoteBoxDown": "CQkJCQkJCQkJCQkJxtk26Lcwhg2iQMBCdF-qArGzbPGIqLm2RE1585iGDmH6Uts2hEYCXLYke6YnmI4xOc7dB_JzSw",
+    "powerProof": "P5dVk8vDsPzYn-n5Ydq7nPqeRTgaPoyQLjzpoSTJGjc"
   }
 }

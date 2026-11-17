@@ -93,7 +93,9 @@ export const useUpdates = create<UpdateStore>((set, get) => ({
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-      const response = await fetch(MANIFEST, { signal: controller.signal, headers: { "Cache-Control": "no-cache" } }).finally(() => clearTimeout(timer));
+      // GitHub's CDN keeps the file up to five minutes per location and ignores no-cache; a
+      // query it hasn't seen yet always comes from GitHub itself, so a release shows up at once.
+      const response = await fetch(`${MANIFEST}?t=${Date.now()}`, { signal: controller.signal, headers: { "Cache-Control": "no-cache" } }).finally(() => clearTimeout(timer));
       if (!response.ok) throw new Error(response.status === 404 ? "Auf GitHub liegt noch keine App-Version." : `GitHub antwortet nicht (${response.status}).`);
       const release = parseRelease(await response.json(), REPOSITORY);
       if (!release) throw new Error("Die Versionsangabe auf GitHub ist ungültig.");

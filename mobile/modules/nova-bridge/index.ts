@@ -35,6 +35,8 @@ interface NovaBridgeNative {
   installApk(contentUri: string): void;
   /** SHA-256 of a file (file:// or content:// URI) as lowercase hex, read in pieces so a large APK never sits in memory. */
   fileSha256(uri: string): Promise<string>;
+  /** Wake-on-LAN (1.3.0+): the magic packet to each address and 255.255.255.255, ports 9 and 7, three rounds. Resolves with the datagrams sent. */
+  sendMagicPacket?(mac: string, addresses: string[]): Promise<number>;
   addListener(event: "onNotification", listener: (notification: BridgeNotification) => void): EventSubscription;
   addListener(event: "onCall", listener: (call: BridgeCall) => void): EventSubscription;
 }
@@ -43,3 +45,17 @@ export const NovaBridge = requireOptionalNativeModule<NovaBridgeNative>("NovaBri
 
 /** The module is in this build of the app. */
 export const bridgeAvailable = NovaBridge !== null;
+
+/**
+ * Sends the Wake-on-LAN packet from this phone into its current network. Throws when this
+ * build can't (Expo Go, iOS, an app older than 1.3.0) or when nothing could be sent.
+ * Sent is not started: only the PC's answer says it is on.
+ */
+export async function sendMagicPacket(mac: string, addresses: string[]): Promise<number> {
+  if (!NovaBridge || typeof NovaBridge.sendMagicPacket !== "function") throw new Error("Wake-on-LAN ist in dieser Version der App nicht verfügbar.");
+  try {
+    return await NovaBridge.sendMagicPacket(mac, addresses);
+  } catch (error) {
+    throw new Error(error instanceof Error && error.message ? error.message : "Das Weck-Signal ließ sich nicht senden.");
+  }
+}

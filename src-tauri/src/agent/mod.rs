@@ -16,6 +16,7 @@ pub mod pc;
 pub mod play;
 pub mod provider;
 pub mod spotify;
+pub mod terminal;
 pub mod tidy;
 pub mod tools;
 pub mod web;
@@ -82,8 +83,14 @@ pub struct AgentPrefs {
     /// The microphone opens again after a reply to a spoken request.
     pub keep_listening: bool,
     /// Tools run without asking first. The user's own choice, at their own risk;
-    /// what `tools::prepare` refuses stays refused.
+    /// what `tools::prepare` refuses stays refused. Wins over `balanced`.
     pub auto_mode: bool,
+    /// "Ausgewogen" (1.12.2): everyday things run without asking (looking, reading,
+    /// creating, checking Discord), anything that sends, deletes, ends, types or shuts
+    /// down is still asked. Kept apart from `auto_mode` so older pages that only know
+    /// that switch can't turn auto mode on by accident.
+    #[serde(default)]
+    pub balanced: bool,
     /// NOVA keeps notes about the user between conversations.
     pub memory: bool,
 }
@@ -102,7 +109,28 @@ impl Default for AgentPrefs {
             language: "auto".into(),
             keep_listening: true,
             auto_mode: false,
+            balanced: false,
             memory: true,
+        }
+    }
+}
+
+/// How NOVA asks before it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    Manual,
+    Balanced,
+    Auto,
+}
+
+impl AgentPrefs {
+    pub fn approval(&self) -> Approval {
+        if self.auto_mode {
+            Approval::Auto
+        } else if self.balanced {
+            Approval::Balanced
+        } else {
+            Approval::Manual
         }
     }
 }
@@ -829,7 +857,16 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
     }
     // Auto mode ends; a saved routine wouldn't. Those are always asked about.
     let outlives_auto = matches!(prepared.action, Action::SaveRoutine(_)) || matches!(&prepared.action, Action::StartWatching { input, .. } if input["routine"].is_string());
-    let auto = prepared.risk != Risk::Safe && prefs(app).auto_mode && !outlives_auto;
+    let approval = prefs(app).approval();
+    // SECURITY: commands in PowerShell are always shown first, in every mode.
+    let always_ask = outlives_auto || matches!(prepared.action, Action::PowerShell { .. });
+    let auto = prepared.risk != Risk::Safe
+        && !always_ask
+        && match approval {
+            Approval::Auto => true,
+            Approval::Balanced => tools::fine_unasked(&prepared.action, prepared.risk),
+            Approval::Manual => false,
+        };
     if prepared.risk != Risk::Safe && !auto && crate::assistant::in_game(app) {
         let why = "Not run: the user is in a fullscreen game and can't see NOVA's window, so they can't confirm this now. Tell them in one short sentence that it has to wait until they're out of the game, unless they turn on auto mode.";
         emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: "Needs your OK after the game".into(), card: None });
@@ -870,7 +907,11 @@ async fn finish_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
                     lock(session_of(app)).last_hits = hits;
                 }
             }
-            let logged = if auto { format!("Auto mode, not asked. {}", outcome.summary) } else { outcome.summary.clone() };
+            let logged = match (auto, prefs(app).approval()) {
+                (true, Approval::Balanced) => format!("Balanced mode, not asked. {}", outcome.summary),
+                (true, _) => format!("Auto mode, not asked. {}", outcome.summary),
+                _ => outcome.summary.clone(),
+            };
             log_action(app, &call.name, &prepared.title, prepared.risk, "done", &logged);
             emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: true, summary: outcome.summary.clone(), card: outcome.card.clone() });
             Part::ToolResult { id: call.id.clone(), name: call.name.clone(), content: outcome.for_model, is_error: false, image: outcome.image }
@@ -1420,6 +1461,27 @@ mod tests {
             assert_eq!(opened.refuses(format!("show_in_folder:{other}")), None);
         }
         assert!(opened.refuses("show_in_folder:f".into()).unwrap().contains("Enough"));
+    }
+
+    #[test]
+    fn balanced_mode_asks_only_about_what_matters() {
+        let prefs = |auto_mode, balanced| AgentPrefs { auto_mode, balanced, ..AgentPrefs::default() };
+        assert_eq!(prefs(false, false).approval(), Approval::Manual);
+        assert_eq!(prefs(false, true).approval(), Approval::Balanced);
+        // Auto mode wins, and an older page turning it off falls back to what was chosen.
+        assert_eq!(prefs(true, true).approval(), Approval::Auto);
+        let old: AgentPrefs = serde_json::from_str(r#"{"autoMode":false}"#).unwrap();
+        assert_eq!(old.approval(), Approval::Manual);
+        use tools::fine_unasked;
+        assert!(fine_unasked(&Action::LookAtScreen(crate::capture::Target::All), Risk::Confirm));
+        assert!(fine_unasked(&Action::CreateFolder("C:/x".into()), Risk::Confirm));
+        assert!(!fine_unasked(&Action::Delete("C:/x".into()), Risk::High));
+        assert!(!fine_unasked(&Action::DiscordSend("hi".into()), Risk::Confirm));
+        assert!(!fine_unasked(&Action::EndProcess { name: "x".into(), pids: vec![], force: false }, Risk::Confirm));
+        assert!(!fine_unasked(&Action::PowerShell { command: "Get-Date".into(), purpose: "x".into() }, Risk::High));
+        assert!(!fine_unasked(&Action::Power { action: everyday::Power::Shutdown, seconds: 0 }, Risk::High));
+        // A safe-looking action that was raised to "ask" stays asked.
+        assert!(!fine_unasked(&Action::ReadClipboard, Risk::Confirm));
     }
 
     #[test]

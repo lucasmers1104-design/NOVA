@@ -58,6 +58,7 @@ describe("DiscordPage", () => {
       if (command === "relay_aliases_set") status = { ...status, aliases: args?.aliases as RelayStatus["aliases"] };
       if (command === "replay_status") return { discordSet: false, discordName: "", enabled: false };
       if (command === "discord_bot_status") return { configured: false, chat: false, bot: false, label: null };
+      if (command === "closing_status") return { config: { enabled: true, silenceSeconds: 30, maxSeconds: 120, notice: true }, sttReady: true, relayConfigured: true, rounds: [] };
       return status;
     });
   });

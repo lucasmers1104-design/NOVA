@@ -48,12 +48,21 @@ const okm = hkdf(sha256, ikm, concat(inputs.phoneNonce, inputs.pcNonce), utf8(`n
 const up = okm.slice(0, 32);
 const down = okm.slice(32);
 
+// Remote control through the relay (remote.ts / remote/crypto.rs).
+const remote = hkdf(sha256, dh(inputs.deviceStatic, pcPub), utf8("nova-companion v1 remote"), utf8(`nova-companion v1 remote ${deviceId}`), 96);
+const remoteNonce = fill(9, 12);
+const remoteAad = (direction) => utf8(`nova-remote v1|${deviceId}|${direction}`);
+const remoteBox = (key, direction) => b64(concat(remoteNonce, gcm(key, remoteNonce, remoteAad(direction)).encrypt(utf8(plaintext))));
+const command = { id: "c-1", action: "shutdown", ts: 1762600000000 };
+
 const fixture = {
   inputs: Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, b64(v)])),
   deviceId,
   requestId,
   expiresAt,
   plaintext,
+  command,
+  remoteNonce: b64(remoteNonce),
   expected: {
     devicePub: b64(pub(inputs.deviceStatic)),
     deviceEphPub: b64(pub(inputs.deviceEph)),
@@ -66,6 +75,13 @@ const fixture = {
     upFrame0: b64(concat(header(0), gcm(up, nonce(0)).encrypt(utf8(plaintext)))),
     downFrame1: b64(concat(header(1), gcm(down, nonce(1)).encrypt(utf8(plaintext)))),
     approvalProof: b64(hmac(sha256, inputs.approvalKey, utf8(`${requestId}|approve|${expiresAt}`))),
+    remoteUp: b64(remote.slice(0, 32)),
+    remoteDown: b64(remote.slice(32, 64)),
+    remoteToken: b64(remote.slice(64, 96)),
+    remoteTokenSha256: Buffer.from(sha256(utf8(b64(remote.slice(64, 96))))).toString("hex"),
+    remoteBoxUp: remoteBox(remote.slice(0, 32), "up"),
+    remoteBoxDown: remoteBox(remote.slice(32, 64), "down"),
+    powerProof: b64(hmac(sha256, inputs.approvalKey, utf8(`${command.id}|power|${command.action}|${command.ts}`))),
   },
 };
 writeFileSync(new URL("../fixtures/crypto.json", import.meta.url), JSON.stringify(fixture, null, 2) + "\n");

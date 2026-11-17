@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getTauriVersion, getVersion } from "@tauri-apps/api/app";
-import { Activity, AudioLines, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
+import { Activity, AudioLines, Check, Clapperboard, Clock, CloudDownload, Cpu, Database, Ear, FolderSearch, Gauge, Globe, Info, Keyboard, KeyRound, LayoutDashboard, Layers, type LucideIcon, MemoryStick, MonitorSmartphone, Palette, PanelLeft, Plug, Power, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Shortcut, SHORTCUTS } from "@/app/shortcuts";
 import { NovaMark } from "@/components/brand/NovaMark";
@@ -31,6 +31,7 @@ import { AiProviderSettings, IntegrationsSettings, ProfilesSettings, StartupSett
 import { NavigationSettings } from "./NavigationSettings";
 import { PerformanceSettings } from "./PerformanceSettings";
 import { useRecordChanges } from "./recent";
+import { RemoteSettings } from "./RemoteSettings";
 import { FIELD, REVEAL_SETTINGS_EVENT, SettingsSection } from "./SettingsLayout";
 import { SettingsOverview } from "./SettingsOverview";
 import { SettingsSearch } from "./SettingsSearch";
@@ -79,6 +80,7 @@ const GROUPS: readonly SettingsGroup[] = [
       { id: "integrations", label: "Integrationen", icon: Plug, hint: "Wetter, Nachrichten, Kalender" },
       { id: "system", label: "System", icon: Activity, hint: "Wie oft Live-Werte neu gelesen werden" },
       { id: "performance", label: "Leistung", icon: MemoryStick, hint: "Arbeitsspeicher messen und freigeben" },
+      { id: "remote", label: "Fernsteuerung", icon: MonitorSmartphone, hint: "Vom Handy aus starten und herunterfahren" },
       { id: "shortcuts", label: "Tastenkürzel", icon: Keyboard, hint: "Was überall in NOVA funktioniert" },
     ],
   },
@@ -116,7 +118,7 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Monatslimit", section: "assistant-brain", words: "monthly limit kosten geld budget" },
   { label: "Antworten vorlesen", section: "assistant-brain", words: "spoken replies vorlesen sprechen" },
   { label: "Weiter zuhören", section: "assistant-brain", words: "keep listening mikrofon mikro weiterhören" },
-  { label: "Auto-Modus", section: "assistant-brain", words: "auto mode modus automatisch ohne fragen" },
+  { label: "Wann NOVA fragt", section: "assistant-brain", words: "auto-modus auto mode modus automatisch ohne fragen ausgewogen balanced manuell bestätigung freigabe" },
   { label: "Stimme", section: "assistant-brain", words: "voice thorsten gemini elevenlabs probehören klang" },
   { label: "Tempo", section: "assistant-brain", words: "speed geschwindigkeit sprechtempo" },
   { label: "Lautstärke", section: "assistant-brain", words: "volume laut leise" },
@@ -155,6 +157,11 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Arbeitsspeicher", section: "performance", words: "ram speicher memory verbrauch leistung performance mb" },
   { label: "Hauptfenster beim Schließen freigeben", section: "performance", words: "ram speicher tray schließen fenster leistung" },
   { label: "NOVA-AI-Fenster freigeben nach", section: "performance", words: "ram speicher panel assistent leerlauf leistung" },
+  { label: "Fernsteuerung", section: "remote", words: "remote control handy phone herunterfahren ausschalten neustart shutdown restart companion fernbedienung" },
+  { label: "Mit Fingerabdruck bestätigen", section: "remote", words: "fingerprint biometrie bestätigung sicherheit herunterfahren" },
+  { label: "Vorwarnzeit", section: "remote", words: "grace countdown warnung herunterfahren abbrechen" },
+  { label: "Bereit für Wake-on-LAN?", section: "remote", words: "wake on lan wol aufwecken einschalten hochfahren starten magic packet bios" },
+  { label: "Weck-Helfer im Heimnetz", section: "remote", words: "wake helper raspberry pi unterwegs wecken starten" },
   { label: "Tastenkürzel", section: "shortcuts", words: "keyboard shortcuts tasten befehlspalette" },
   { label: "Aktionsverlauf und Nutzung", section: "privacy", words: "action history usage verlauf datenschutz löschen" },
   { label: "Nutzungsstatistik senden", section: "privacy", words: "usage statistics statistik telemetrie zustimmung widerrufen datenschutz" },
@@ -341,6 +348,8 @@ function Section({ id, onOpen, search, searching }: SectionProps) {
       return <SystemSection />;
     case "performance":
       return <PerformanceSettings />;
+    case "remote":
+      return <RemoteSettings />;
     case "shortcuts":
       return <ShortcutsSection />;
     case "privacy":
@@ -469,7 +478,7 @@ const PRIVACY_FACTS = [
   "NOVA Finder kennt nur die Ordner, die du ihm gibst. Auch mit dem ganzen PC bleiben Windows, installierte Programme und App-Daten tabu.",
   "KI-Schlüssel liegen in der Windows-Anmeldeinformationsverwaltung. Nur deine Nachrichten, und Screenshots oder Dateien, wenn du sie teilst, gehen an den Anbieter, den du gewählt hast.",
   "Die Farben deines Hintergrundbilds werden auf diesem PC gelesen.",
-  "Der NOVA-Punkt nimmt deinen Bildschirm nie im Hintergrund auf. Änderungen an Dateien warten auf dein OK, außer du schaltest den Auto-Modus ein.",
+  "Der NOVA-Punkt nimmt deinen Bildschirm nie im Hintergrund auf. Änderungen an Dateien warten auf dein OK, außer du schaltest den Auto-Modus ein. Befehle in PowerShell zeigt NOVA dir immer vorher.",
   "Spracheingabe nutzt die Windows-Spracherkennung oder NOVAs Offline-Erkennung, nur solange das Mikrofon offen ist. Nach einer gesprochenen Antwort öffnet es sich von selbst wieder, außer du schaltest das aus.",
   "NOVAs eigene Stimmen laufen auf diesem PC. Wählst du eine Online-Stimme, geht das, was NOVA sagt, an diesen Dienst (Google oder ElevenLabs).",
   "„Hey NOVA“ und das Doppelklatschen halten das Mikrofon nur offen, solange du sie einschaltest, auch in Spielen, außer du schaltest das aus. Der Ton wird auf diesem PC geprüft und nie aufgenommen, gespeichert oder gesendet.",

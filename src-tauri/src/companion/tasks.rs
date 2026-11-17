@@ -201,6 +201,11 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, device_id: &str, message: PhoneMes
         PhoneMessage::PhoneCall { call_id, state, name, number, photo, can_answer, can_decline, .. } => {
             crate::island::phone_call(app, device_id, crate::island::PhoneCallView { call_id, state, name, number, photo, can_answer, can_decline, device_id: String::new() })
         }
+        // Remote PC control over the local connection; the relay path ends in the same place.
+        PhoneMessage::PowerCommand { id, ts, action, proof } => {
+            let result = crate::remote::handle_command(app, device_id, &id, ts, action, proof.as_deref(), crate::remote::Path::Local);
+            super::send_to(app, device_id, result);
+        }
     }
 }
 
@@ -337,6 +342,8 @@ pub fn on_connect<R: Runtime>(app: &AppHandle<R>, device_id: &str) {
     for message in open {
         super::send_to(app, device_id, message);
     }
+    // How the phone reaches this PC from outside and wakes it; old apps ignore it.
+    super::send_to(app, device_id, crate::remote::config_message(app));
 }
 
 /// The device was revoked: its approvals end and its running task stops.

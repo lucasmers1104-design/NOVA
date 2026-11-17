@@ -9,10 +9,13 @@ import { b64, unb64 } from "@nova/companion-protocol/crypto";
 import { emptyState, type PhoneState } from "@nova/companion-protocol/state";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { restoreRemote, type SavedRemote } from "./remote-logic";
 
 const PC_KEY = "nova.pc";
 const DEVICE_SECRET = "nova.deviceSecret";
 const APPROVAL_KEY = "nova.approvalKey";
+/** How the phone reaches the PC for remote control, from the PC's last `remote.config`. */
+const REMOTE_KEY = "nova.remote";
 
 export interface PairedPc {
   pcId: string;
@@ -75,8 +78,48 @@ export async function approvalKey(): Promise<ApprovalKey> {
   }
 }
 
+const CLOCK_KEY = "nova.clockOffset";
+
+/** The PC's clock minus this phone's, kept so commands through the relay carry the PC's time. */
+export async function loadClockOffset(): Promise<number> {
+  try {
+    const value = Number(await SecureStore.getItemAsync(CLOCK_KEY));
+    return Number.isFinite(value) && Math.abs(value) < 24 * 3_600_000 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveClockOffset(offset: number): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(CLOCK_KEY, String(Math.round(offset)));
+  } catch {
+    // Learned again from the next answer.
+  }
+}
+
+/** Kept so "PC starten" works while the PC is off and can't say it again. */
+export async function loadRemote(): Promise<SavedRemote | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(REMOTE_KEY);
+    return raw ? restoreRemote(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `null` removes it: a new pairing starts without the old PC's addresses. */
+export async function saveRemote(remote: SavedRemote | null): Promise<void> {
+  try {
+    if (remote) await SecureStore.setItemAsync(REMOTE_KEY, JSON.stringify(remote));
+    else await SecureStore.deleteItemAsync(REMOTE_KEY);
+  } catch {
+    // The PC sends it again on the next connect.
+  }
+}
+
 export async function forgetPc(): Promise<void> {
-  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY].map((key) => SecureStore.deleteItemAsync(key)));
+  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY, REMOTE_KEY].map((key) => SecureStore.deleteItemAsync(key)));
   await saveState({ ...emptyState, hiddenTasks: [] });
 }
 

@@ -11,6 +11,8 @@ mod desktop;
 mod developer;
 mod discord;
 mod relay;
+mod remote;
+mod closing;
 mod documents;
 mod files;
 mod finder;
@@ -147,7 +149,9 @@ pub fn run() {
             wake::init(app.handle(), wake_prefs);
             capture::watch_foreground();
             agent::auto::start(app.handle());
+            closing::init(app.handle());
             companion::start(app.handle());
+            remote::start(app.handle());
             agent::play::start(app.handle());
             #[cfg(debug_assertions)]
             plugins::install_dev_plugins(app.handle());
@@ -346,6 +350,15 @@ pub fn run() {
             relay::relay_link,
             relay::relay_unlink,
             relay::relay_aliases_set,
+            remote::remote_status,
+            remote::remote_configure,
+            remote::remote_wol_check,
+            remote::remote_wake_key,
+            remote::remote_wake_forget,
+            closing::closing_status,
+            closing::closing_configure,
+            closing::closing_delete,
+            closing::closing_clear,
             telemetry::telemetry_status,
             telemetry::telemetry_decide,
             telemetry::telemetry_track,

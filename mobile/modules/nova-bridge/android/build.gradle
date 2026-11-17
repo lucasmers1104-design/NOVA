@@ -1,16 +1,16 @@
-// NOVA Companion's own Android module: notification access, calls, app updates.
+// NOVA Companion's own Android module: notification access, calls, app updates, Wake-on-LAN.
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
 }
 
 group = 'dev.nova.bridge'
-version = '1.2.0'
+version = '1.3.1'
 
 android {
   namespace "dev.nova.bridge"
   defaultConfig {
-    versionCode 3
-    versionName "1.2.0"
+    versionCode 5
+    versionName "1.3.1"
   }
 }

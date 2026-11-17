@@ -142,8 +142,15 @@ pub enum Power {
     Lock,
 }
 
-/// When Windows goes down, if NOVA told it to.
-static GOING_DOWN: Mutex<Option<i64>> = Mutex::new(None);
+/// When Windows goes down and how, if NOVA told it to.
+static GOING_DOWN: Mutex<Option<(i64, Power)>> = Mutex::new(None);
+
+/// The shutdown or restart NOVA planned and when it happens; `None` once that time passed
+/// a minute ago (Windows didn't go down, e.g. someone called it off at the PC).
+pub fn planned() -> Option<(i64, Power)> {
+    let planned = *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner());
+    planned.filter(|(at, _)| *at + 60_000 > now_millis())
+}
 
 fn run_shutdown(arguments: &[String]) -> Result<bool, String> {
     let mut command = std::process::Command::new("shutdown.exe");
@@ -165,7 +172,7 @@ pub fn power(action: Power, seconds: u64) -> Result<Option<i64>, String> {
             return Err("Windows refused. Something may already be scheduled; call it off first.".into());
         }
         let at = now_millis() + seconds as i64 * 1000;
-        *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner()) = Some(at);
+        *GOING_DOWN.lock().unwrap_or_else(|p| p.into_inner()) = Some((at, action));
         Ok(Some(at))
     };
     match action {

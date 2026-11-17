@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { groupSegments } from "@/features/nova-assistant/components/NovaConversation";
 import { FinderHintCard, TimerCard } from "@/features/nova-assistant/components/NovaResultCards";
-import { NovaToolbar } from "@/features/nova-assistant/components/NovaToolbar";
+import { approvalMode, NovaToolbar } from "@/features/nova-assistant/components/NovaToolbar";
 import { NovaToolSteps } from "@/features/nova-assistant/components/NovaToolCard";
 import type { Segment, ToolItem } from "@/features/nova-assistant/conversation";
 import type { AgentPrefs } from "@/features/nova-assistant/types";
@@ -29,7 +29,9 @@ describe("finding a setting", () => {
     // German builds words from parts: a part still finds the whole.
     expect(searchSettings("bild").map((s) => s.label)).toContain("Windows-Hintergrundbild zeigen");
     // A hyphenated name is found by each of its words.
-    expect(searchSettings("modus")[0]?.label).toBe("Auto-Modus");
+    expect(searchSettings("benachrichtigungen")[0]?.label).toBe("Windows-Benachrichtigungen");
+    // Old names still lead to their setting.
+    expect(searchSettings("auto-modus")[0]?.label).toBe("Wann NOVA fragt");
     expect(searchSettings("  ")).toEqual([]);
     expect(searchSettings("gibt es nicht")).toEqual([]);
   });
@@ -58,17 +60,31 @@ describe("a reply's steps", () => {
 describe("the bar in NOVA's window", () => {
   const prefs = { autoMode: false, speakReplies: false, keepListening: true } as AgentPrefs;
 
-  it("asks before auto mode goes on, and not before it goes off", () => {
+  it("switches between manual, balanced and auto, and asks before auto goes on", () => {
     const onPrefs = vi.fn();
     const { rerender } = render(<NovaToolbar prefs={prefs} german={false} onPrefs={onPrefs} onHistory={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Auto mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Manual" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Balanced/ }));
+    expect(onPrefs).toHaveBeenCalledWith({ autoMode: false, balanced: true });
+    onPrefs.mockClear();
+    rerender(<NovaToolbar prefs={{ ...prefs, balanced: true }} german={false} onPrefs={onPrefs} onHistory={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Balanced" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Auto/ }));
     expect(onPrefs).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Turn on at my own risk" }));
     expect(onPrefs).toHaveBeenCalledWith({ autoMode: true });
     onPrefs.mockClear();
-    rerender(<NovaToolbar prefs={{ ...prefs, autoMode: true }} german={false} onPrefs={onPrefs} onHistory={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Auto mode" }));
-    expect(onPrefs).toHaveBeenCalledWith({ autoMode: false });
+    rerender(<NovaToolbar prefs={{ ...prefs, autoMode: true, balanced: true }} german={false} onPrefs={onPrefs} onHistory={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Auto" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Manual/ }));
+    expect(onPrefs).toHaveBeenCalledWith({ autoMode: false, balanced: false });
+  });
+
+  it("reads the mode from the saved switches", () => {
+    expect(approvalMode(null)).toBe("manual");
+    expect(approvalMode({ autoMode: false, balanced: true })).toBe("balanced");
+    expect(approvalMode({ autoMode: true, balanced: false })).toBe("auto");
   });
 });
 

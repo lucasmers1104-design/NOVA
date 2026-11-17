@@ -47,6 +47,7 @@ const PATHS = {
   alert: ["M12 3 2 20h20z", "M12 10v4", "M12 17h.01"],
   vibrate: ["M9 5h6v14H9z", "M5 9v6", "M19 9v6"],
   volumeOff: ["M4 9v6h4l5 4V5L8 9z", "m17 9 4 6", "m21 9-4 6"],
+  power: ["M12 3v9", "M6.3 6.8a8 8 0 1 0 11.4 0"],
 } as const;
 
 export type IconName = keyof typeof PATHS;

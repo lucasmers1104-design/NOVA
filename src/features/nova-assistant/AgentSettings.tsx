@@ -28,6 +28,7 @@ import {
   finderStatus,
 } from "./api";
 import { NovaDot } from "./components/NovaDot";
+import { approvalMode, approvalPatch } from "./components/NovaToolbar";
 import { ASSISTANT_EVENTS, type AgentPrefs, type AgentStatus, type AssistantState, DEFAULT_DOT_LOOK, type FinderStatus, type ProviderId } from "./types";
 import { useSpeech } from "./speech/api";
 import { GEMINI_VOICES, OnlineVoiceKeyRow, serviceOf, useOnlineVoices } from "./OnlineVoiceSettings";
@@ -162,7 +163,7 @@ export function AgentSettings() {
   // Turning it on is decided in a dialog outside this page, so the change is noted here.
   const setAutoMode = (autoMode: boolean) => {
     update({ autoMode });
-    recordChange("assistant-brain", "Auto-Modus");
+    recordChange("assistant-brain", "Wann NOVA fragt");
   };
   // German for NOVA's own voices and German Windows voices, else for a German system.
   const germanVoice = prefs ? prefs.voice.startsWith("nova:") || /^de/i.test(voiceList.find((v) => v.name === prefs.voice)?.lang ?? navigator.language) : false;
@@ -250,13 +251,36 @@ export function AgentSettings() {
             </select>
           )}
         </SettingLine>
-        {/* Flipping the switch may only open the dialog: no change yet. */}
+        {/* Choosing auto may only open the dialog: no change yet. */}
         <div data-no-record>
           <SettingLine
-            label="Auto-Modus"
-            description={prefs?.autoMode ? "An, auf deine Gefahr: NOVA handelt, ohne vorher zu fragen. Alles, was es tut, steht im Aktionsverlauf." : "NOVA handelt, ohne dich vorher zu fragen, auch wenn es Dateien löscht oder Programme beendet. Auf deine Gefahr."}
+            label="Wann NOVA fragt"
+            stacked
+            description={
+              approvalMode(prefs ?? null) === "auto"
+                ? "Auto, auf deine Gefahr: NOVA handelt, ohne vorher zu fragen (außer bei PowerShell). Alles, was es tut, steht im Aktionsverlauf."
+                : approvalMode(prefs ?? null) === "balanced"
+                  ? "Ausgewogen: Schauen, Lesen und Anlegen ohne Frage. Senden, Löschen, Beenden, Tippen, Herunterfahren und PowerShell nur mit deinem OK."
+                  : "Manuell: NOVA fragt vor allem, was etwas am PC tut. Auch im NOVA-Fenster umschaltbar."
+            }
           >
-            <Switch label="Auto-Modus" checked={prefs?.autoMode ?? false} disabled={!prefs} onChange={(on) => (on ? setConfirmingAuto(true) : setAutoMode(false))} />
+            <SegmentedControl
+              label="Wann NOVA fragt"
+              value={approvalMode(prefs ?? null)}
+              options={[
+                { value: "manual", label: "Manuell" },
+                { value: "balanced", label: "Ausgewogen" },
+                { value: "auto", label: "Auto" },
+              ]}
+              onChange={(mode) => {
+                if (!prefs) return;
+                if (mode === "auto") setConfirmingAuto(true);
+                else {
+                  update(approvalPatch(mode));
+                  recordChange("assistant-brain", "Wann NOVA fragt");
+                }
+              }}
+            />
           </SettingLine>
         </div>
       </SettingCard>

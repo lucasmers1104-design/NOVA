@@ -285,6 +285,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 
 /// Private IPv4 addresses of this PC, best first: what the QR code offers the phone.
 /// Adapters a phone in the home network can't reach: virtual machines, WSL, containers, VPNs.
+pub(crate) fn is_virtual_adapter(name: &str) -> bool {
+    virtual_adapter(name)
+}
+
 fn virtual_adapter(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ["vmware", "virtualbox", "vethernet", "hyper-v", "wsl", "docker", "loopback", "tailscale", "zerotier", "wireguard", "openvpn", "tap-", "npcap"].iter().any(|word| name.contains(word))
@@ -357,6 +361,8 @@ pub(crate) fn ask_user<R: Runtime>(app: &AppHandle<R>, details: &protocol::PairD
 pub(crate) fn finish_pairing<R: Runtime>(app: &AppHandle<R>, details: &protocol::PairDetails) -> CommandResult<String> {
     let id = add_device(app, details)?;
     changed(app);
+    // The new phone may use remote control through the relay too.
+    crate::remote::changed(app);
     Ok(id)
 }
 
@@ -452,6 +458,7 @@ async fn companion_configure<R: Runtime>(app: AppHandle<R>, enabled: Option<bool
         save_config(&app, &config)?;
         apply(&app);
         changed(&app);
+        crate::remote::changed(&app);
         Ok(status_view(&app))
     })
     .await
@@ -584,6 +591,8 @@ pub(crate) async fn companion_revoke<R: Runtime>(app: AppHandle<R>, device_id: S
             conn.revoked.store(true, Ordering::SeqCst);
         }
         changed(&app);
+        // SECURITY: its relay token stops working at once.
+        crate::remote::changed(&app);
         Ok(status_view(&app))
     })
     .await
@@ -712,6 +721,23 @@ pub(crate) fn device_for_session<R: Runtime>(app: &AppHandle<R>, device_id: &str
 
 pub(crate) fn device_approval_key(device_id: &str) -> Option<[u8; 32]> {
     approval_key(device_id)
+}
+
+/// The PC's long-term key pair, for remote control's sealed boxes (remote/mod.rs).
+pub(crate) fn pc_keypair() -> CommandResult<KeyPair> {
+    pc_key()
+}
+
+/// Every paired phone: id, public key, name.
+pub(crate) fn paired_phones<R: Runtime>(app: &AppHandle<R>) -> Vec<(String, [u8; 32], String)> {
+    devices(app).into_iter().filter_map(|d| device(app, &d.id).map(|(key, name)| (d.id, key, name))).collect()
+}
+
+/// Phones with an open connection right now.
+pub(crate) fn connected_phones<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    let mut ids: Vec<String> = lock(&state(app).conns).iter().map(|c| c.device_id.clone()).collect();
+    ids.dedup();
+    ids
 }
 
 pub(crate) fn conn_handles<R: Runtime>(app: &AppHandle<R>, device_id: &str) -> (u64, mpsc::Receiver<PcMessage>, Arc<AtomicBool>) {

@@ -39,6 +39,7 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="pair" />
         <Stack.Screen name="settings" options={{ animation: "slide_from_right" }} />
+        <Stack.Screen name="remote" options={{ animation: "slide_from_right" }} />
         <Stack.Screen name="capture" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
         <Stack.Screen name="approval/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       </Stack>

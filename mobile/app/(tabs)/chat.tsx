@@ -3,10 +3,12 @@ import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useDictation } from "../../src/dictation";
 import { haptic } from "../../src/haptics";
 import { appendDictation } from "../../src/logic";
+import { powerIntent } from "../../src/remote-logic";
 import { useCompanion } from "../../src/store";
 import { radius, space, TAB_BAR_ROOM, themed, TOUCH, type, useTheme } from "../../src/theme";
 import { toast } from "../../src/toast";
@@ -130,6 +132,16 @@ export default function ChatScreen() {
 
   const submit = (value = text) => {
     if (!value.trim()) return;
+    // "Fahr meinen PC herunter" is not a task for NOVA (a PC that is off can't run it):
+    // the remote screen does it, with its confirmation.
+    const intent = powerIntent(value);
+    if (intent) {
+      haptic("tap");
+      setText("");
+      spoken.current = false;
+      router.push({ pathname: "/remote", params: { action: intent, at: String(Date.now()) } });
+      return;
+    }
     send(value, { schedule: NOW, wantScreenshot: screenshot, voice: spoken.current });
     haptic("tap");
     setText("");

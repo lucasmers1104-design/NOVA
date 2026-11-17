@@ -257,7 +257,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
   // Turning it on is decided in a dialog outside this page, so the change is noted here.
   const setAutoMode = (autoMode: boolean) => {
     updateAgent({ autoMode });
-    recordChange("assistant-brain", "Auto-Modus");
+    recordChange("assistant-brain", "Wann NOVA fragt");
   };
 
   return (
@@ -320,7 +320,7 @@ export function SettingsOverview({ groups, search, searching, onOpen }: Settings
                 <SwitchLine
                   label="Auto-Modus"
                   hint="Handelt, ohne zu fragen, auf eigene Gefahr"
-                  setting="Auto-Modus"
+                  setting="Wann NOVA fragt"
                   section="assistant-brain"
                   checked={prefs?.autoMode ?? false}
                   disabled={!prefs}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-closing-clear"
+description = "Enables the closing_clear command without any pre-configured scope."
+commands.allow = ["closing_clear"]
+
+[[permission]]
+identifier = "deny-closing-clear"
+description = "Denies the closing_clear command without any pre-configured scope."
+commands.deny = ["closing_clear"]

@@ -125,6 +125,10 @@ export function applyMessage(state: PhoneState, message: PcMessage): PhoneState 
     // Answered by the phone's call bridge (mobile/src/phone.ts), nothing to show.
     case "call.action":
       return state;
+    // Remote control (1.12.2): the phone's power screen handles both (mobile/src/power.ts).
+    case "power.result":
+    case "remote.config":
+      return state;
   }
 }
 

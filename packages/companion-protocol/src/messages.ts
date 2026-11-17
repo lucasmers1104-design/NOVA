@@ -151,7 +151,21 @@ export interface PhoneCall extends Base {
   canDecline: boolean;
 }
 
-export type PhoneMessage = TaskCreate | TaskCancel | ApprovalAnswer | StatusGet | NoticesGet | NoticesAck | TasksList | PhoneNotification | PhoneCall;
+/** Remote PC control (1.12.2). */
+export type PowerAction = "shutdown" | "restart" | "status" | "abort";
+
+/**
+ * Shut down, restart, ask whether the PC is on, or call off a shutdown. Goes over the local
+ * connection, or sealed through the relay when the phone is away (remote.ts).
+ */
+export interface PowerCommand extends Base {
+  type: "power.command";
+  action: PowerAction;
+  /** base64url HMAC-SHA256(approvalKey, `${id}|power|${action}|${ts}`): shutdown and restart, when the PC asks for it. */
+  proof?: string;
+}
+
+export type PhoneMessage = TaskCreate | TaskCancel | ApprovalAnswer | StatusGet | NoticesGet | NoticesAck | TasksList | PhoneNotification | PhoneCall | PowerCommand;
 
 /** Largest picture a phone may attach to a notification or call (base64 characters). */
 export const MAX_ICON_CHARS = 16_000;
@@ -266,4 +280,44 @@ export interface CallAction extends Base {
   action: "accept" | "decline";
 }
 
-export type PcMessage = Status | TaskEvent | TaskResult | ApprovalRequest | ApprovalClosed | Notices | Tasks | ErrorMessage | DeviceRevoked | CallAction;
+/** What the PC is doing about its power. */
+export type PowerState = "online" | "stopping" | "restarting";
+
+/** The PC's answer to a `power.command`. `ok` only once Windows really took the order. */
+export interface PowerResult extends Base {
+  type: "power.result";
+  replyTo: string;
+  action: PowerAction;
+  ok: boolean;
+  state: PowerState;
+  /** A German sentence for the phone. */
+  message: string;
+  /** Seconds since Windows started. */
+  uptime: number;
+  /** Seconds until Windows shuts down or restarts; 0 when nothing is planned. */
+  graceSeconds: number;
+  pcName: string;
+}
+
+export interface WakeInfo {
+  /** The network card's address, "AA:BB:CC:DD:EE:FF". */
+  mac: string;
+  /** Where the magic packet goes in the home network, e.g. "192.168.178.255". */
+  broadcast: string[];
+}
+
+/** How the phone reaches this PC for remote control; sent after every connect. */
+export interface RemoteConfig extends Base {
+  type: "remote.config";
+  /** Remote control is on at the PC. */
+  enabled: boolean;
+  /** The relay's https address when the PC is reachable from outside the home network. */
+  relay: string | null;
+  /** The relay key's id this PC listens on. */
+  mailbox: string | null;
+  wake: WakeInfo | null;
+  /** Shutdown and restart need the fingerprint (`proof`). */
+  needsProof: boolean;
+}
+
+export type PcMessage = Status | TaskEvent | TaskResult | ApprovalRequest | ApprovalClosed | Notices | Tasks | ErrorMessage | DeviceRevoked | CallAction | PowerResult | RemoteConfig;

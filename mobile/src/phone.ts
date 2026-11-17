@@ -30,6 +30,8 @@ export interface PhoneSettings {
   checkUpdates: boolean;
   appearance: Appearance;
   haptics: boolean;
+  /** Ask once more before the PC is shut down or restarted from here. */
+  confirmPower: boolean;
 }
 
 export const DEFAULT_PHONE_SETTINGS: PhoneSettings = {
@@ -42,6 +44,7 @@ export const DEFAULT_PHONE_SETTINGS: PhoneSettings = {
   checkUpdates: true,
   appearance: "system",
   haptics: true,
+  confirmPower: true,
 };
 
 export async function loadPhoneSettings(): Promise<PhoneSettings> {

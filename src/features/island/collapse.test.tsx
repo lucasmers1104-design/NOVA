@@ -70,12 +70,12 @@ describe("closing under the pointer", () => {
 describe("the open view fading out", () => {
   it("keeps its lyrics while the closed pill takes over", () => {
     const { rerender } = render(<View expanded lyrics />);
-    expect(document.querySelector(".island-lyrics")).not.toBeNull();
+    expect(document.querySelector(".island-lyrics, .island-lyrics-note")).not.toBeNull();
     // IslandApp drops the lyrics one render after closing; the fading layer keeps them.
     rerender(<View lyrics />);
     rerender(<View />);
     const leaving = document.querySelector<HTMLElement>(".island-layer[data-leaving]");
     expect(leaving).not.toBeNull();
-    expect(leaving!.querySelector(".island-lyrics")).not.toBeNull();
+    expect(leaving!.querySelector(".island-lyrics, .island-lyrics-note")).not.toBeNull();
   });
 });

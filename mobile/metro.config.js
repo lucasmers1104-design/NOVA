@@ -6,7 +6,7 @@ const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
 const PACKAGE = "@nova/companion-protocol";
-const ENTRIES = { "": "index", "/crypto": "crypto", "/client": "client", "/state": "state", "/app": "app" };
+const ENTRIES = { "": "index", "/crypto": "crypto", "/client": "client", "/state": "state", "/app": "app", "/remote": "remote" };
 
 const config = getDefaultConfig(__dirname);
 const sibling = path.resolve(__dirname, "../packages/companion-protocol");

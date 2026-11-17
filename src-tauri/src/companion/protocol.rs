@@ -169,6 +169,50 @@ pub enum PhoneMessage {
         can_answer: bool,
         can_decline: bool,
     },
+    /// Remote PC control (remote/mod.rs); also arrives sealed through the relay.
+    #[serde(rename = "power.command")]
+    PowerCommand {
+        id: String,
+        ts: u64,
+        action: PowerAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerAction {
+    Shutdown,
+    Restart,
+    Status,
+    Abort,
+}
+
+impl PowerAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PowerAction::Shutdown => "shutdown",
+            PowerAction::Restart => "restart",
+            PowerAction::Status => "status",
+            PowerAction::Abort => "abort",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerState {
+    Online,
+    Stopping,
+    Restarting,
+}
+
+/// Where a magic packet goes to wake this PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeInfo {
+    pub mac: String,
+    pub broadcast: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +279,7 @@ impl PhoneMessage {
                 check(name.as_deref().is_none_or(|n| fits(n, 100)) && number.as_deref().is_none_or(|n| fits(n, 40)), "invalid caller")?;
                 check(photo.as_deref().is_none_or(|p| p.len() <= MAX_PHOTO_CHARS && is_base64(p)), "invalid photo")?;
             }
+            PhoneMessage::PowerCommand { proof, .. } => check(proof.as_deref().is_none_or(is_key32), "invalid proof")?,
         }
         Ok(message)
     }
@@ -249,7 +294,8 @@ impl PhoneMessage {
             | PhoneMessage::NoticesAck { id, .. }
             | PhoneMessage::TasksList { id, .. }
             | PhoneMessage::PhoneNotification { id, .. }
-            | PhoneMessage::PhoneCall { id, .. } => id,
+            | PhoneMessage::PhoneCall { id, .. }
+            | PhoneMessage::PowerCommand { id, .. } => id,
         }
     }
 }
@@ -436,6 +482,23 @@ pub enum PcMessage {
     DeviceRevoked { id: String, ts: u64 },
     #[serde(rename = "call.action", rename_all = "camelCase")]
     CallAction { id: String, ts: u64, call_id: String, action: CallAction },
+    /// The answer to a `power.command`; `ok` only once Windows took the order.
+    #[serde(rename = "power.result", rename_all = "camelCase")]
+    PowerResult { id: String, ts: u64, reply_to: String, action: PowerAction, ok: bool, state: PowerState, message: String, uptime: u64, grace_seconds: u64, pc_name: String },
+    /// How the phone reaches this PC for remote control, sent after every connect.
+    #[serde(rename = "remote.config", rename_all = "camelCase")]
+    RemoteConfig {
+        id: String,
+        ts: u64,
+        enabled: bool,
+        #[serde(deserialize_with = "Option::deserialize")]
+        relay: Option<String>,
+        #[serde(deserialize_with = "Option::deserialize")]
+        mailbox: Option<String>,
+        #[serde(deserialize_with = "Option::deserialize")]
+        wake: Option<WakeInfo>,
+        needs_proof: bool,
+    },
 }
 
 /// A fresh message id: 16 random bytes, base64url.

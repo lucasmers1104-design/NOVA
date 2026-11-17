@@ -12,6 +12,7 @@ import type {
   PairingCode,
   PcMessage,
   PhoneMessage,
+  PowerAction,
   Risk,
   Schedule,
   Screenshot,
@@ -162,10 +163,41 @@ export function parsePhoneMessage(value: unknown): Parsed<PhoneMessage> {
           canAnswer: bool(o, "canAnswer"),
           canDecline: bool(o, "canDecline"),
         };
+      case "power.command": {
+        const action = oneOf(o, "action", POWER_ACTIONS);
+        const proof = o.proof === undefined ? undefined : key32(o, "proof");
+        return { type, ...base(o), action, ...(proof ? { proof } : {}) };
+      }
       default:
         throw new Invalid("unknown message type");
     }
   });
+}
+
+const POWER_ACTIONS: readonly PowerAction[] = ["shutdown", "restart", "status", "abort"];
+const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const MAILBOX = /^[0-9a-f]{8}$/;
+
+function relayAddress(o: Obj, name: string): string | null {
+  const value = nullableStr(o, name, 200);
+  if (value !== null && !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(value)) throw new Invalid(`${name} is not an https address`);
+  return value;
+}
+
+function wakeInfo(value: unknown) {
+  if (value === null || value === undefined) return null;
+  const o = obj(value, "wake");
+  const mac = str(o, "mac", 17, 17);
+  if (!MAC.test(mac)) throw new Invalid("mac is not valid");
+  const broadcast = o.broadcast;
+  if (!Array.isArray(broadcast) || broadcast.length > 4) throw new Invalid("broadcast is not a list");
+  const addresses = broadcast.map((each) => {
+    const match = typeof each === "string" ? IPV4.exec(each) : null;
+    if (!match || match.slice(1).some((part) => Number(part) > 255)) throw new Invalid("broadcast is not an address");
+    return each as string;
+  });
+  return { mac, broadcast: addresses };
 }
 
 const CALL_STATES: readonly CallState[] = ["ringing", "active", "ended"];
@@ -274,6 +306,24 @@ export function parsePcMessage(value: unknown): Parsed<PcMessage> {
         return { type, ...base(o) };
       case "call.action":
         return { type, ...base(o), callId: key(o, "callId"), action: oneOf(o, "action", ["accept", "decline"] as const) };
+      case "power.result":
+        return {
+          type,
+          ...base(o),
+          replyTo: id(o, "replyTo"),
+          action: oneOf(o, "action", POWER_ACTIONS),
+          ok: bool(o, "ok"),
+          state: oneOf(o, "state", ["online", "stopping", "restarting"] as const),
+          message: str(o, "message", 500),
+          uptime: int(o, "uptime"),
+          graceSeconds: int(o, "graceSeconds", 0, 86_400),
+          pcName: str(o, "pcName", 200),
+        };
+      case "remote.config": {
+        const mailbox = nullableStr(o, "mailbox", 8);
+        if (mailbox !== null && !MAILBOX.test(mailbox)) throw new Invalid("mailbox is not valid");
+        return { type, ...base(o), enabled: bool(o, "enabled"), relay: relayAddress(o, "relay"), mailbox, wake: wakeInfo(o.wake), needsProof: bool(o, "needsProof") };
+      }
       default:
         throw new Invalid("unknown message type");
     }

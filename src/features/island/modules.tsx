@@ -421,8 +421,10 @@ function Lyrics({ state, at }: { state: MediaState; at: number | null }) {
     if (!box || !line) return;
     box.scrollTo({ top: centeredScrollTop(box, line), behavior: "smooth" });
   }, [current]);
-  if (lines === null) return <p className="island-lyrics island-subtle">Suche Songtext …</p>;
-  if (lines === "error" || lines.length === 0) return <p className="island-lyrics island-subtle">Kein Songtext für dieses Lied gefunden.</p>;
+  // Messages get their own box: under the list's fade-out mask a single line looked cut off.
+  if (lines === null) return <p className="island-lyrics-note">Suche Songtext …</p>;
+  if (lines === "error") return <p className="island-lyrics-note">Der Songtext ließ sich gerade nicht laden. Ist das Internet da?</p>;
+  if (lines.length === 0) return <p className="island-lyrics-note">Für dieses Lied gibt es keinen Songtext in der freien Datenbank LRCLIB.</p>;
   return (
     <div className="island-lyrics" ref={list} onClick={(event) => event.stopPropagation()}>
       {lines.map((line, i) => (

@@ -119,19 +119,20 @@ describe("Modell & Stimme", () => {
   it("asks before auto mode goes on, and notes the change only once it is made", async () => {
     const user = userEvent.setup();
     renderWithQuery(<AgentSettings />);
-    await user.click(await screen.findByRole("switch", { name: "Auto-Modus" }));
+    await user.click(await screen.findByRole("radio", { name: "Auto" }));
     expect(call).not.toHaveBeenCalledWith("assistant_agent_configure", expect.anything());
     await user.click(screen.getByRole("button", { name: "Abbrechen" }));
     expect(useRecentSettings.getState().recent).toEqual([]);
 
-    await user.click(screen.getByRole("switch", { name: "Auto-Modus" }));
+    await user.click(screen.getByRole("radio", { name: "Auto" }));
     await user.click(screen.getByRole("button", { name: "Auf eigene Gefahr einschalten" }));
     await waitFor(() => expect(agent.prefs.autoMode).toBe(true));
-    expect(useRecentSettings.getState().recent[0]).toMatchObject({ section: "assistant-brain", label: "Auto-Modus" });
-    // Off again needs no question.
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Auto-Modus" })).toBeChecked());
-    await user.click(screen.getByRole("switch", { name: "Auto-Modus" }));
+    expect(useRecentSettings.getState().recent[0]).toMatchObject({ section: "assistant-brain", label: "Wann NOVA fragt" });
+    // Balanced needs no question and ends auto mode.
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true"));
+    await user.click(screen.getByRole("radio", { name: "Ausgewogen" }));
     await waitFor(() => expect(agent.prefs.autoMode).toBe(false));
+    expect(agent.prefs.balanced).toBe(true);
   });
 
   it("keeps the models, the limit and the language folded away, and saves a limit on leaving the field", async () => {

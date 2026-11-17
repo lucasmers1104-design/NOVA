@@ -321,7 +321,7 @@ describe("NovaPanel", () => {
 
   it("shows when auto mode is on", () => {
     renderPanel({ agent: { ...AGENT, prefs: { ...AGENT.prefs, autoMode: true } } });
-    expect(screen.getByRole("button", { name: "Auto mode" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("greets quietly and keeps everything else in one menu", async () => {

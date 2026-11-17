@@ -300,6 +300,8 @@ pub enum WindowVerb {
     Maximize,
     Restore,
     Close,
+    /// Onto another display (its rectangle in virtual-screen pixels); a maximized window stays maximized there.
+    MoveTo { x: i32, y: i32, width: i32, height: i32 },
 }
 
 /// One key press with its modifiers, as virtual-key codes.
@@ -447,8 +449,9 @@ mod win {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, ShowWindow, GA_ROOT, GWL_EXSTYLE, GW_OWNER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE, WS_EX_TOOLWINDOW,
+        BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, GA_ROOT, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WM_CLOSE,
+        WS_EX_TOOLWINDOW,
     };
 
     use super::{Combo, Target, WindowInfo, WindowVerb, MAX_ELEMENTS};
@@ -614,6 +617,20 @@ mod win {
                     let _ = ShowWindow(window, SW_RESTORE);
                 }
                 WindowVerb::Close => PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(|e| e.to_string())?,
+                WindowVerb::MoveTo { x, y, width, height } => {
+                    let maximized = IsZoomed(window).as_bool();
+                    if maximized || IsIconic(window).as_bool() {
+                        let _ = ShowWindow(window, SW_RESTORE);
+                    }
+                    let mut rect = windows::Win32::Foundation::RECT::default();
+                    GetWindowRect(window, &mut rect).map_err(|e| e.to_string())?;
+                    // Its size where it fits, centered on the other display.
+                    let (w, h) = ((rect.right - rect.left).min(width), (rect.bottom - rect.top).min(height));
+                    SetWindowPos(window, None, x + (width - w) / 2, y + (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE).map_err(|e| format!("Windows didn't move the window: {e}"))?;
+                    if maximized {
+                        let _ = ShowWindow(window, SW_MAXIMIZE);
+                    }
+                }
             }
         }
         Ok(())

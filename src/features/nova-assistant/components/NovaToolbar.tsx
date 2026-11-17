@@ -1,4 +1,4 @@
-import { History, Mic, TriangleAlert, Volume2, Zap } from "lucide-react";
+import { Check, History, Mic, ShieldCheck, ShieldHalf, TriangleAlert, Volume2, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -34,6 +34,30 @@ function Chip({ on, danger, label, title, icon, onClick }: ChipProps) {
   );
 }
 
+export type ApprovalMode = "manual" | "balanced" | "auto";
+
+/** How NOVA asks before it acts, from the saved switches (auto mode wins). */
+export function approvalMode(prefs: Pick<AgentPrefs, "autoMode" | "balanced"> | null): ApprovalMode {
+  if (prefs?.autoMode) return "auto";
+  return prefs?.balanced ? "balanced" : "manual";
+}
+
+/** What to save for a mode. Auto leaves `balanced` alone, so turning auto off returns to it. */
+export function approvalPatch(mode: ApprovalMode): Partial<AgentPrefs> {
+  if (mode === "auto") return { autoMode: true };
+  return { autoMode: false, balanced: mode === "balanced" };
+}
+
+const MODES: { mode: ApprovalMode; de: [string, string]; en: [string, string] }[] = [
+  { mode: "manual", de: ["Manuell", "Fragt vor allem, was etwas am PC tut."], en: ["Manual", "Asks before anything that does something on the PC."] },
+  {
+    mode: "balanced",
+    de: ["Ausgewogen", "Schaut, liest und legt an, ohne zu fragen. Fragt bei Wichtigem: senden, löschen, beenden, tippen, herunterfahren, PowerShell."],
+    en: ["Balanced", "Looks, reads and creates without asking. Asks about what matters: sending, deleting, ending, typing, shutting down, PowerShell."],
+  },
+  { mode: "auto", de: ["Auto", "Fragt nie (PowerShell ausgenommen). Auf eigenes Risiko."], en: ["Auto", "Never asks (except PowerShell). At your own risk."] },
+];
+
 interface NovaToolbarProps {
   prefs: AgentPrefs | null;
   german: boolean;
@@ -44,19 +68,29 @@ interface NovaToolbarProps {
 /** What people switch while talking to NOVA, one click away. */
 export function NovaToolbar({ prefs, german, onPrefs, onHistory }: NovaToolbarProps) {
   const [asking, setAsking] = useState(false);
-  const auto = prefs?.autoMode ?? false;
+  const [choosing, setChoosing] = useState(false);
+  const mode = approvalMode(prefs);
+  const auto = mode === "auto";
+  const label = (MODES.find((m) => m.mode === mode) ?? MODES[0]!)[german ? "de" : "en"][0];
+  const pick = (next: ApprovalMode) => {
+    setChoosing(false);
+    if (next === mode) return;
+    // Auto only after the warning below.
+    if (next === "auto") setAsking(true);
+    else onPrefs(approvalPatch(next));
+  };
   return (
     <div className="shrink-0 px-3 pb-1.5">
       <div role="toolbar" aria-label={german ? "Schnellzugriff" : "Quick settings"} className="flex items-center gap-1.5">
         <Chip
-          on={auto}
-          danger
-          label={german ? "Auto-Modus" : "Auto mode"}
-          title={auto ? (german ? "An: NOVA handelt, ohne zu fragen. Klicken zum Ausschalten." : "On: NOVA acts without asking. Click to turn off.") : german ? "NOVA handelt, ohne vorher zu fragen" : "NOVA acts without asking first"}
-          icon={<Zap size={13} aria-hidden />}
+          on={mode !== "manual"}
+          danger={auto}
+          label={label}
+          title={german ? `Freigaben: ${label}. Klicken zum Umschalten.` : `Approvals: ${label}. Click to switch.`}
+          icon={auto ? <Zap size={13} aria-hidden /> : mode === "balanced" ? <ShieldHalf size={13} aria-hidden /> : <ShieldCheck size={13} aria-hidden />}
           onClick={() => {
-            if (auto) onPrefs({ autoMode: false });
-            else setAsking((now) => !now);
+            setAsking(false);
+            setChoosing((now) => !now);
           }}
         />
         <Chip
@@ -77,6 +111,32 @@ export function NovaToolbar({ prefs, german, onPrefs, onHistory }: NovaToolbarPr
         <Chip label={german ? "Verlauf" : "History"} title={german ? "Was NOVA getan hat" : "What NOVA did"} icon={<History size={13} aria-hidden />} onClick={onHistory} />
       </div>
       <AnimatePresence initial={false}>
+        {choosing && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16 }} className="overflow-hidden">
+            <div role="radiogroup" aria-label={german ? "Wann NOVA fragt" : "When NOVA asks"} className="mt-1.5 space-y-1 rounded-[12px] border border-line bg-white/[0.035] p-1.5">
+              {MODES.map((option) => {
+                const [name, hint] = option[german ? "de" : "en"];
+                const selected = option.mode === mode;
+                return (
+                  <button
+                    key={option.mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => pick(option.mode)}
+                    className={cn("flex w-full items-start gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors", selected ? "accent-soft" : "hover:bg-white/[0.06]")}
+                  >
+                    <span className="mt-[2px] w-3.5 shrink-0">{selected && <Check size={13} className="text-accent-text" aria-hidden />}</span>
+                    <span className="min-w-0">
+                      <span className={cn("block text-[12px] font-medium", option.mode === "auto" ? "text-warning" : "text-fg")}>{name}</span>
+                      <span className="block text-[11px] leading-snug text-fg-muted">{hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
         {asking && !auto && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16 }} className="overflow-hidden">
             <div role="alertdialog" aria-label={german ? "Auto-Modus einschalten?" : "Turn on auto mode?"} className="mt-1.5 rounded-[12px] border border-warning/35 bg-warning/[0.07] p-2.5">
@@ -92,7 +152,7 @@ export function NovaToolbar({ prefs, german, onPrefs, onHistory }: NovaToolbarPr
                   variant="danger"
                   onClick={() => {
                     setAsking(false);
-                    onPrefs({ autoMode: true });
+                    onPrefs(approvalPatch("auto"));
                   }}
                 >
                   {german ? "Auf eigenes Risiko einschalten" : "Turn on at my own risk"}

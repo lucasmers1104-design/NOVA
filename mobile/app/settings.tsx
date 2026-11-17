@@ -7,6 +7,7 @@ import type { Appearance } from "../src/appearance";
 import { haptic } from "../src/haptics";
 import { ConnectionHelp, PlayProtectSteps, RestrictedSettingsHint } from "../src/hints";
 import { updateOffered } from "../src/logic";
+import { remoteNotice } from "../src/remote-logic";
 import { usePermissions } from "../src/permissions";
 import { useCompanion } from "../src/store";
 import { radius, space, themed, useTheme } from "../src/theme";
@@ -128,6 +129,7 @@ export default function SettingsScreen() {
   const addHost = useCompanion((s) => s.addHost);
   const removeHost = useCompanion((s) => s.removeHost);
   const forget = useCompanion((s) => s.forget);
+  const remote = useCompanion((s) => s.remote);
   const linkColor = useLinkColor(link);
   const { states, ask, openNotificationAccess, bridgeAvailable } = usePermissions();
   const [host, setHost] = useState("");
@@ -214,6 +216,29 @@ export default function SettingsScreen() {
             <Text variant="headline">Ohne WLAN verbinden</Text>
             <ConnectionHelp />
           </Card>
+
+          {pc && (
+            <>
+              <SectionHeader title="Fernsteuerung" />
+              <ListGroup>
+                <ListRow
+                  icon="power"
+                  tint="green"
+                  title="PC-Fernsteuerung"
+                  subtitle={remoteNotice(remote) ?? (remote?.relay ? "Starten, herunterfahren, neu starten: im Heimnetz und über NOVA-Relay." : "Starten, herunterfahren, neu starten: im Heimnetz.")}
+                  onPress={() => router.push("/remote")}
+                />
+                <ListRow
+                  icon="shield"
+                  tint="amber"
+                  title="Vor dem Herunterfahren nachfragen"
+                  subtitle="Fragt noch einmal, bevor dein PC herunterfährt oder neu startet. Aus dem Chat fragt die App immer."
+                  toggle={{ value: settings.confirmPower, onChange: (confirmPower) => void setSettings({ confirmPower }) }}
+                  last
+                />
+              </ListGroup>
+            </>
+          )}
 
           <SectionHeader title="Weiterleitung" />
           <ListGroup>
@@ -311,7 +336,17 @@ export default function SettingsScreen() {
               right={<Badge label={states.notifications ? "Erteilt" : "Fehlt"} tint={states.notifications ? "green" : "amber"} />}
               onPress={states.notifications ? undefined : () => void ask("notifications")}
             />
-            <ListRow icon="lock" tint="green" title="Bleibt in deinem Heimnetz" subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Die App hat kein Konto, keinen Server und sammelt keine Nutzungsdaten." last />
+            {remote?.relay ? (
+              <ListRow
+                icon="lock"
+                tint="green"
+                title="Heimnetz und dein eigener Relay"
+                subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Von unterwegs gehen Befehle an den PC über deinen NOVA-Relay, der nur verschlüsselte Nachrichten sieht. Die App hat kein Konto und sammelt keine Nutzungsdaten."
+                last
+              />
+            ) : (
+              <ListRow icon="lock" tint="green" title="Bleibt in deinem Heimnetz" subtitle="Jede Nachricht ist Ende-zu-Ende verschlüsselt. Die App hat kein Konto, keinen Server und sammelt keine Nutzungsdaten." last />
+            )}
           </ListGroup>
 
           <SectionHeader title="Darstellung" />

@@ -49,6 +49,7 @@ const world = vi.hoisted(() => {
     forward: null as ((message: PhoneMessage) => void) | null,
     snapshot: [] as PhoneMessage[],
     found: [] as string[],
+    remote: null as unknown,
   };
 });
 
@@ -92,6 +93,12 @@ vi.mock("./storage", () => ({
   identity: async (pc: PairedPc) => ({ pcId: pc.pcId, pcPub: new Uint8Array(32), deviceId: pc.deviceId, deviceSecret: new Uint8Array(32) }),
   loadPc: async () => world.pc,
   loadState: async () => ({ status: null, chat: [], approvals: [], tasks: [], outbox: [], hiddenTasks: [] }),
+  loadRemote: async () => world.remote,
+  loadClockOffset: async () => 0,
+  saveClockOffset: vi.fn(async () => {}),
+  saveRemote: vi.fn(async (remote: unknown) => {
+    world.remote = remote;
+  }),
   savePc: vi.fn(async (pc: PairedPc) => {
     world.pc = pc;
   }),
@@ -154,6 +161,7 @@ beforeEach(() => {
   world.forward = null;
   world.snapshot = [];
   world.found = [];
+  world.remote = null;
 });
 
 afterEach(() => {
@@ -514,5 +522,51 @@ describe("background sync", () => {
     expect(world.sessions).toHaveLength(1);
     expect(latest().types()).toContain("notices.get");
     expect(vi.mocked(saveState)).toHaveBeenCalled();
+  });
+});
+
+describe("remote control", () => {
+  const config = { enabled: true, relay: "https://relay.example.org", mailbox: "0a1b2c3d", wake: { mac: "AA:BB:CC:DD:EE:FF", broadcast: ["192.168.1.255"] }, needsProof: false };
+  const powerResult = (replyTo: string): PcMessage => ({ type: "power.result", id: "r", ts: Date.now(), replyTo, action: "status", ok: true, state: "online", message: "An.", uptime: 60, graceSeconds: 0, pcName: "Gaming-PC" });
+
+  it("keeps the PC's remote settings for when it is off, and forgets them with the pairing", async () => {
+    const store = await start();
+    latest().receive({ type: "remote.config", id: "c", ts: Date.now(), ...config });
+    expect(store.getState().remote).toEqual(config);
+    expect(world.remote).toEqual(config);
+    await store.getState().forget();
+    expect(store.getState().remote).toBeNull();
+  });
+
+  it("loads the saved settings at start", async () => {
+    world.remote = config;
+    const store = await start();
+    expect(store.getState().remote).toEqual(config);
+  });
+
+  it("resolves a power command with the PC's answer, once", async () => {
+    const store = await start();
+    const answer = store.getState().sendPower({ type: "power.command", id: "p1", ts: Date.now(), action: "status" });
+    expect(latest().sent.find((message) => message.type === "power.command")).toMatchObject({ id: "p1", action: "status" });
+    latest().receive(powerResult("p1"));
+    latest().receive(powerResult("p1"));
+    await expect(answer).resolves.toMatchObject({ replyTo: "p1", uptime: 60 });
+    expect(store.getState().chat).toEqual([]);
+  });
+
+  it("says so when the PC doesn't answer, refuses, or isn't connected", async () => {
+    const store = await start();
+    latest().receive(status());
+    const silent = store.getState().sendPower({ type: "power.command", id: "p2", ts: Date.now(), action: "status" });
+    const assertion = expect(silent).rejects.toThrow("nicht rechtzeitig");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
+
+    const refused = store.getState().sendPower({ type: "power.command", id: "p3", ts: Date.now(), action: "shutdown" });
+    latest().receive({ type: "error", id: "e", ts: Date.now(), replyTo: "p3", code: "notAllowed", message: "no" });
+    await expect(refused).rejects.toThrow("nicht erlaubt");
+
+    latest().close();
+    await expect(store.getState().sendPower({ type: "power.command", id: "p4", ts: Date.now(), action: "status" })).rejects.toThrow("nicht erreichbar");
   });
 });

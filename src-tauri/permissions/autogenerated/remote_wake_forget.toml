@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-wake-forget"
+description = "Enables the remote_wake_forget command without any pre-configured scope."
+commands.allow = ["remote_wake_forget"]
+
+[[permission]]
+identifier = "deny-remote-wake-forget"
+description = "Denies the remote_wake_forget command without any pre-configured scope."
+commands.deny = ["remote_wake_forget"]

@@ -18,5 +18,8 @@
   { "type": "call.action", "id": "ca-1", "ts": 1, "callId": "c", "action": "accept" },
   { "id": "s-1", "ts": 1 },
   "status.get",
-  null
+  null,
+  { "type": "power.command", "id": "pw-5", "ts": 1, "action": "format" },
+  { "type": "power.command", "id": "pw-6", "ts": 1, "action": "shutdown", "proof": "short" },
+  { "type": "power.command", "id": "pw-7", "ts": 1 }
 ]

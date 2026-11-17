@@ -44,7 +44,9 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         // Chosen by the user as free (2026-11-08): music controls, timers, websites.
         Media { .. } | SetTimer { .. } | CancelTimers(_) | OpenUrl(_) => Tier::Free,
         // Calling off a shutdown only makes things safer.
-        CancelPower => Tier::Free,
+        CancelPower | PowerStatus => Tier::Free,
+        // SECURITY: a shell from the phone is one stolen phone away from everything.
+        PowerShell { .. } => Tier::Never,
         // "Sag Bescheid, wenn …": only a notice. With a routine attached it would act by itself later.
         StartWatching { input, .. } => {
             if input["routine"].is_string() {

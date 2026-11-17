@@ -11,6 +11,7 @@ import { callNative } from "@/lib/native";
 import { CHANNELS_KEY, examples, hostOf, ME_KEY, type RelayMe, type RelayStatus, STATUS_KEY, useRelayChannels, useRelayMe } from "./api";
 import { ChannelEditor, type ChannelNames, namesFrom, ServerAvatar, toAliases } from "./ChannelEditor";
 import { ClipDiscordCard } from "./ClipDiscordCard";
+import { ClosingCard } from "./ClosingCard";
 import { Avatar, ProfileLink } from "./ProfileLink";
 
 function Card({ title, icon: Icon, actions, className, children }: { title: string; icon: typeof Hash; actions?: ReactNode; className?: string; children: ReactNode }) {
@@ -68,6 +69,7 @@ export function Dashboard({ status, onSetup, onDisconnected }: { status: RelaySt
       <Card title="Dein Profilbild" icon={ImageUp} className="col-span-12 lg:col-span-5">
         <ProfileLink compact />
       </Card>
+      <ClosingCard className="col-span-12" />
       <Advanced className="col-span-12" />
     </div>
   );

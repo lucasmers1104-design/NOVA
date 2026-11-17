@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -76,6 +77,23 @@ class NovaBridgeModule : Module() {
         }
       }
       digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Wake-on-LAN (WakeOnLan.kt): the magic packet to every address and 255.255.255.255,
+     * on ports 9 and 7, three times 100 ms apart. On a thread of its own: it sleeps
+     * between rounds, and neither the main thread nor the modules' shared queue should
+     * wait for that. Resolves with the number of datagrams sent.
+     */
+    AsyncFunction("sendMagicPacket") { mac: String, addresses: List<String>, promise: Promise ->
+      val worker = Thread {
+        runCatching { WakeOnLan.send(mac, addresses) }.fold(
+          { sent -> promise.resolve(sent) },
+          { error -> promise.reject("ERR_NOVA_WAKE", error.message ?: "Das Weck-Signal ließ sich nicht senden.", error) },
+        )
+      }
+      worker.name = "NovaWakeOnLan"
+      worker.start()
     }
 
     /** Opens Android's installer for a downloaded APK (a content:// URI from expo-file-system). */
