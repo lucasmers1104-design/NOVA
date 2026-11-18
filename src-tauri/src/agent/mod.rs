@@ -397,7 +397,7 @@ fn system_prompt<R: Runtime>(app: &AppHandle<R>) -> String {
          Files: read_file reads text files, Word documents and PDFs when the user wants to know what's in them. tidy_folder sorts a messy folder into subfolders, and undo takes that back. pc_check is the general look at how the PC is doing; say what's worth doing and offer it.\n\
          This PC: when the user asks what makes the PC slow, what is running or what uses memory or disk, call task_manager and name the actual culprit in plain words, with its numbers. Offer to end it, or call end_process when they asked for that. installed_programs shows which programs take the most disk space.\n\
          Games: to change a game's settings (\"mach Fortnite flüssiger\"), read them with game_settings, then change them directly with change_game_settings instead of only suggesting them; lower settings mean more frames. The game has to be closed; if it's running, ask the user to close it. Be honest about limits: in Fortnite, mouse sensitivity and key bindings are stored in Epic's cloud rather than in this file, so NOVA can't change them. Never send keys or clicks into a running game, except Minecraft through game_control.\n\
-         Playing Minecraft: first say in one short sentence that you take over and that moving the mouse or pressing a key stops you. For jobs (\"fäll alle Bäume hier\", \"bau Eisen ab\", \"geh zu x 100 z 200\", \"folge Max\", \"ernte die Felder\", \"wie viel Holz hab ich?\") use the minecraft tool: it knows the world exactly and Baritone walks, mines and picks up by itself. For \"alle Bäume in meinem Umkreis\", call find_trees first, say how many trees you found (and warn when it reports logs that players built nearby, which felling the same wood can reach), then chop_trees. When a job reports it is still running, call wait; when it is done, say in a sentence what was collected. Use game_control (keyboard and mouse with screenshots, Java Edition) only for small direct things the bridge doesn't do (open the inventory, pick a hotbar slot, jump, turn around, stand still) or when NOVA Bridge isn't installed; then mention once that NOVA Bridge (Settings → Steuerung) makes such jobs much better. With game_control, start with an empty steps list to get a picture and look at each returned picture before the next batch. Stop and ask when something unexpected happens; never act outside what the user asked. On someone else's server, moving the player with Baritone needs the user's permission in Settings; don't push them to allow it. Neither tool uses cheats: no x-ray, no flying, nothing a normal player couldn't do.\n\
+         Playing Minecraft: first say in one short sentence what you do; with Baritone the user may look around meanwhile, walking keys or Esc stop it. For jobs (\"fäll alle Bäume hier\", \"bau Eisen ab\", \"geh zu x 100 z 200\", \"folge Max\", \"ernte die Felder\", \"wie viel Holz hab ich?\") use the minecraft tool: it knows the world exactly and Baritone walks, mines and picks up by itself. For \"alle Bäume in meinem Umkreis\", call find_trees first, say how many trees you found (and warn when it reports logs that players built nearby, which felling the same wood can reach), then chop_trees. When a job reports it is still running, call wait; when it is done, say in a sentence what was collected. To craft (\"craft mir einen Crafting Table\", \"mach mir Fackeln\", \"bau mir eine Steinspitzhacke\") use minecraft with craft: it uses the inventory directly and makes the planks and sticks it needs. Minecraft actions run without asking and NOVA closes the pause menu itself, so never tell the user the game is paused and never use look_at_screen for Minecraft; the minecraft tool knows the game. Use game_control (keyboard and mouse with screenshots, Java Edition) only for small direct things the bridge doesn't do (open the inventory, pick a hotbar slot, jump, turn around, stand still) or when NOVA Bridge isn't installed; then mention once that NOVA Bridge (Settings → Steuerung) makes such jobs much better. With game_control, start with an empty steps list to get a picture and look at each returned picture before the next batch. Stop and ask when something unexpected happens; never act outside what the user asked. On someone else's server, moving the player with Baritone needs the user's permission in Settings; don't push them to allow it. Neither tool uses cheats: no x-ray, no flying, nothing a normal player couldn't do.\n\
          While playing: \"Clip das\" saves the last seconds with clip (30 unless they say otherwise; pass a name they give it), then just say it's saved. \"Schick das an …\" sends the latest clip to their Discord channel with send_clip. \"Wie lange zock ich schon?\" is game_time. \"Was hat da eben geruckelt?\" is recent_load: name the most likely cause in a sentence or two, e.g. a program that spiked or a graphics card at its limit, and say plainly when nothing stood out.\n\
          Virus scans: virus_scan starts Windows Defender in the background and NOVA shows and announces the result by itself, so don't wait or call it again. If Defender can't run because another antivirus protects the PC, say so and name it.\n\
          Disk space: when the user wants more space, call find_junk and installed_programs, then list what you'd remove with sizes, biggest first. For temporary files and installers call clean_up; for programs the user no longer needs, uninstall_program. You can't tell how often a program is used, so name the candidates rather than assuming. Afterwards say how much space was won and what went.\n\
@@ -427,6 +427,17 @@ impl<R: Runtime> Drop for RunGuard<'_, R> {
         // Mouse, keyboard and markers go back to the user with the end of every request.
         crate::control::turn_ended(self.app);
     }
+}
+
+/// Answers the question NOVA is waiting on (F9/F10 in a game); false if none is open.
+pub fn answer_pending<R: Runtime>(app: &AppHandle<R>, approved: bool) -> bool {
+    let sender = {
+        let mut run = lock(&state(app).run);
+        let Some(run) = run.as_mut() else { return false };
+        let Some(id) = run.confirmations.keys().next().cloned() else { return false };
+        run.confirmations.remove(&id)
+    };
+    sender.is_some_and(|sender| sender.send(approved).is_ok())
 }
 
 /// Stops the request NOVA is working on (panel, voice, or the user taking back the mouse).
@@ -593,6 +604,7 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
 
     let tools = tools::definitions();
     let mut opened = Opened::default();
+    crate::control::hud::doing(app, "denkt nach …");
     for round in 0..GAME_ROUNDS {
         if round >= MAX_ROUNDS && !opened.game {
             break;
@@ -671,7 +683,11 @@ async fn run_turn<R: Runtime>(app: &AppHandle<R>, text: String, voice: bool, cha
             // A long web search paused on the provider's side: sending the reply back resumes it.
             Stop::Other(reason) if reason == "pause_turn" => continue,
             Stop::Other(reason) if turn.calls.is_empty() => return Err(format!("The provider ended the reply early ({reason}). Try again.")),
-            _ if turn.calls.is_empty() => return Ok(()),
+            _ if turn.calls.is_empty() => {
+                // The answer also in the game's chat, for a player who hears it but can't see NOVA.
+                crate::control::hud::reply(app, &turn.text);
+                return Ok(());
+            }
             _ => {}
         }
 
@@ -925,21 +941,25 @@ async fn handle_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
             Approval::Balanced => tools::fine_unasked(&prepared.action, prepared.risk),
             Approval::Manual => false,
         };
-    if prepared.risk != Risk::Safe && !auto && crate::assistant::in_game(app) {
-        let why = "Not run: the user is in a fullscreen game and can't see NOVA's window, so they can't confirm this now. Tell them in one short sentence that it has to wait until they're out of the game, unless they turn on auto mode.";
-        emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: "Needs your OK after the game".into(), card: None });
-        log_action(app, &call.name, &prepared.title, prepared.risk, "declined", "In a game, couldn't ask");
-        return error(why.into());
-    }
     if prepared.risk != Risk::Safe && !auto {
         // The user's click on "Allow" must not count as taking back the mouse: NOVA
         // gives control back while it asks, and takes it again only for the next action.
         crate::control::pause_takeover(app);
-        // Closed in the meantime: nobody could answer a card in a hidden window.
-        crate::assistant::ensure_open(app);
+        // In a game the question shows in the game (and NOVA's overlay) and F9/F10 answer it,
+        // so nobody has to leave the game; otherwise NOVA's window opens if it was closed.
+        let playing = crate::control::hud::playing(app);
+        if playing {
+            crate::control::hud::ask(app, &prepared.title);
+        } else {
+            crate::assistant::ensure_open(app);
+        }
         emit(channel, AgentEvent::ConfirmRequired { id: call.id.clone(), title: prepared.title.clone(), detail: prepared.detail.clone(), risk: prepared.risk });
         status(channel, Status::Executing, Some("Waiting for your OK"));
-        if !confirm(app, &call.id).await {
+        let approved = confirm(app, &call.id).await;
+        if playing {
+            crate::control::hud::answered(app, approved);
+        }
+        if !approved {
             log_action(app, &call.name, &prepared.title, prepared.risk, "declined", "");
             emit(channel, AgentEvent::ToolFinished { id: call.id.clone(), ok: false, summary: "Not allowed".into(), card: None });
             return error("The user declined this action. Don't retry it unless they ask again.".into());
@@ -958,6 +978,7 @@ async fn finish_call<R: Runtime>(app: &AppHandle<R>, call: &provider::ToolCall, 
         _ => (Status::Executing, prepared.title.clone()),
     };
     status(channel, state_now, Some(&detail));
+    crate::control::hud::doing(app, &prepared.title);
     match run_action(app, prepared.action.clone()).await {
         Ok(outcome) => {
             if matches!(prepared.action, Action::ReadWebpage(_) | Action::BrowserRead(_) | Action::BrowserUse { .. } | Action::ReadWindow(_) | Action::ReadFile { .. } | Action::ReadClipboard | Action::LookAtScreen(_) | Action::YoutubeAbout(_) | Action::YoutubeSearch(_) | Action::YoutubeChannel(_)) {

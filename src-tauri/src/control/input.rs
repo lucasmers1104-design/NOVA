@@ -287,7 +287,28 @@ pub enum UserInput {
     Move,
     Press { x: i32, y: i32 },
     Wheel,
-    Key { escape: bool },
+    /// A key by its virtual-key code.
+    Key { vk: u32 },
+}
+
+/// While a bot (Baritone) plays for the user, they may look around and use the game: only
+/// these stop it. Mouse movement and the wheel never do.
+static RELAXED: AtomicBool = AtomicBool::new(false);
+/// W, A, S, D, Space, Shift (both), Esc: the keys that move the player or leave the game.
+const RELAXED_STOP_KEYS: &[u32] = &[0x57, 0x41, 0x53, 0x44, 0x20, 0x10, 0xA0, 0xA1, 0x1B];
+/// F9 and F10 answer NOVA's questions in games: never a taking-over.
+const ANSWER_KEYS: &[u32] = &[0x78, 0x79];
+
+/// Whether one of the user's own events stops NOVA (pure: tested below).
+fn stops(event: UserInput, relaxed: bool, now_ms: u64) -> bool {
+    match event {
+        UserInput::Key { vk } if ANSWER_KEYS.contains(&vk) => false,
+        UserInput::Move if relaxed => false,
+        UserInput::Wheel if relaxed => false,
+        UserInput::Key { vk } if relaxed => RELAXED_STOP_KEYS.contains(&vk),
+        UserInput::Move => user_moved(now_ms),
+        UserInput::Press { .. } | UserInput::Wheel | UserInput::Key { .. } => true,
+    }
 }
 
 /// Decides about one event of the user's own: `true` = NOVA stops.
@@ -300,16 +321,13 @@ fn on_user_input(event: UserInput, now_ms: u64) -> bool {
             }
         }
     }
-    if let UserInput::Key { escape: true } = event {
+    if let UserInput::Key { vk: 0x1B } = event {
         ESCAPED.store(true, Ordering::SeqCst);
     }
     if !TAKEOVER.load(Ordering::SeqCst) {
         return false;
     }
-    match event {
-        UserInput::Move => user_moved(now_ms),
-        UserInput::Press { .. } | UserInput::Wheel | UserInput::Key { .. } => true,
-    }
+    stops(event, RELAXED.load(Ordering::SeqCst), now_ms)
 }
 
 fn user_took_over() {
@@ -325,12 +343,22 @@ fn user_took_over() {
 
 /// NOVA has mouse and keyboard now: the user's own input stops it.
 pub fn begin_takeover() {
+    RELAXED.store(false, Ordering::SeqCst);
     MOVE_BURST.store(0, Ordering::SeqCst);
     TAKEOVER.store(true, Ordering::SeqCst);
     win::ensure_hook();
 }
 
+/// A bot plays (Baritone): the user may look around; moving or Esc stops it.
+pub fn begin_relaxed_takeover() {
+    MOVE_BURST.store(0, Ordering::SeqCst);
+    TAKEOVER.store(true, Ordering::SeqCst);
+    RELAXED.store(true, Ordering::SeqCst);
+    win::ensure_hook();
+}
+
 pub fn end_takeover() {
+    RELAXED.store(false, Ordering::SeqCst);
     TAKEOVER.store(false, Ordering::SeqCst);
     win::release_hook_if_idle();
 }
@@ -546,7 +574,7 @@ mod win {
             if ours {
                 super::OURS_SEEN.fetch_add(1, Ordering::Relaxed);
             }
-            if !ours && super::on_user_input(UserInput::Key { escape: info.vkCode == 0x1B }, super::since_start_ms()) {
+            if !ours && super::on_user_input(UserInput::Key { vk: info.vkCode }, super::since_start_ms()) {
                 *super::lock(&super::TRIGGER) = format!("key {:#x} flags {:#x} extra {:#x}", info.vkCode, info.flags.0, info.dwExtraInfo);
                 super::user_took_over();
             }
@@ -648,10 +676,28 @@ mod tests {
 
     // One test touches the global flags, so they don't race each other.
     #[test]
+    fn a_bot_lets_the_user_look_around() {
+        // Baritone plays: looking around, scrolling, chat and other keys are fine.
+        assert!(!stops(UserInput::Move, true, 0));
+        assert!(!stops(UserInput::Wheel, true, 0));
+        assert!(!stops(UserInput::Key { vk: 0x54 }, true, 0), "T opens the chat");
+        assert!(!stops(UserInput::Key { vk: 0x74 }, true, 0), "F5 changes the camera");
+        // Walking, jumping, sneaking, Esc or a click take over.
+        for vk in [0x57, 0x41, 0x53, 0x44, 0x20, 0xA0, 0x1B] {
+            assert!(stops(UserInput::Key { vk }, true, 0), "{vk:#x}");
+        }
+        assert!(stops(UserInput::Press { x: 0, y: 0 }, true, 0));
+        // F9/F10 answer NOVA in both modes.
+        assert!(!stops(UserInput::Key { vk: 0x78 }, true, 0) && !stops(UserInput::Key { vk: 0x79 }, false, 0));
+        // NOVA itself on the mouse: every key and wheel counts.
+        assert!(stops(UserInput::Key { vk: 0x54 }, false, 0) && stops(UserInput::Wheel, false, 0));
+    }
+
+    #[test]
     fn the_users_own_input_stops_nova_only_during_a_takeover() {
         reset();
         TAKEOVER.store(false, Ordering::SeqCst);
-        assert!(!on_user_input(UserInput::Key { escape: false }, 0));
+        assert!(!on_user_input(UserInput::Key { vk: 0x41 }, 0));
         assert!(!on_user_input(UserInput::Press { x: 1, y: 1 }, 0));
 
         TAKEOVER.store(true, Ordering::SeqCst);
@@ -664,7 +710,7 @@ mod tests {
         let later = base + 2_000;
         let took_over = (0..MOVES_TO_TAKE_OVER as u64).map(|i| on_user_input(UserInput::Move, later + i * 8)).any(|stop| stop);
         assert!(took_over);
-        assert!(on_user_input(UserInput::Key { escape: false }, later));
+        assert!(on_user_input(UserInput::Key { vk: 0x41 }, later));
         assert!(on_user_input(UserInput::Wheel, later));
 
         // Waiting for the user's click inside a marker.

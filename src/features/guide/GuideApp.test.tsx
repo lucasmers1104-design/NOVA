@@ -33,7 +33,14 @@ describe("GuideApp", () => {
     render(<GuideApp />);
     expect(await screen.findByText("Hier klicken, um den Baum zu fällen.")).toBeInTheDocument();
     expect(screen.getByText("Schritt 1 von 3")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("NOVA steuert Maus und Tastatur");
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent("NOVA steuert Maus und Tastatur");
+  });
+
+  it("shows NOVA's state and questions in a game", async () => {
+    vi.spyOn(native, "isDesktop").mockReturnValue(true);
+    vi.spyOn(native, "callNative").mockResolvedValue({ marks: [], banner: null, status: "NOVA fragt: Datei löschen — F9 = Ja, F10 = Nein" });
+    render(<GuideApp />);
+    expect(await screen.findByRole("status", { name: "NOVA im Spiel" })).toHaveTextContent("F9 = Ja");
   });
 
   it("shows nothing without markers", () => {

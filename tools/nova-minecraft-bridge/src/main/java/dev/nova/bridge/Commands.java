@@ -53,16 +53,50 @@ final class Commands {
             case "farm" -> onClient(() -> command("farm", "farm " + Math.max(4, Math.min(integer(request, "radius", 32), 128))));
             case "explore" -> onClient(() -> command("explore", "explore"));
             case "stop" -> onClient(Commands::stop);
+            case "craft" -> {
+                // A paused singleplayer world doesn't answer inventory clicks.
+                onClient(() -> {
+                    requireWorld();
+                    Hud.keepRunning(true);
+                    Game.resume(Minecraft.getInstance());
+                    return null;
+                });
+                try {
+                    Thread.sleep(150);
+                    yield Crafting.craft(text(request, "item").toLowerCase(), Math.max(1, Math.min(integer(request, "count", 1), 256)));
+                } finally {
+                    onClient(() -> {
+                        if (job == null) {
+                            Hud.keepRunning(false);
+                        }
+                        return null;
+                    });
+                }
+            }
             case "resume" -> onClient(() -> {
                 JsonObject answer = ok();
-                answer.addProperty("resumed", Game.resume(Minecraft.getInstance()));
+                Minecraft mc = Minecraft.getInstance();
+                // Keeps running while NOVA works with it; the player's own setting comes back after.
+                Hud.keepRunning(true);
+                answer.addProperty("resumed", Game.resume(mc));
                 return answer;
             });
+            case "release" -> onClient(() -> {
+                if (job == null) {
+                    Hud.keepRunning(false);
+                }
+                return ok();
+            });
+            case "hud" -> onClient(() -> {
+                Hud.show(text(request, "text"), request.has("chat") && request.get("chat").getAsBoolean());
+                return ok();
+            });
+
             default -> Server.error("unknown command " + cmd);
         };
     }
 
-    private static JsonObject onClient(Supplier<JsonObject> work) throws Exception {
+    private static <T> T onClient(Supplier<T> work) throws Exception {
         return Minecraft.getInstance().submit(work).get(8, TimeUnit.SECONDS);
     }
 
@@ -115,6 +149,7 @@ final class Commands {
             state.add("job", progress);
             if (!active && baritone()) {
                 BaritoneLink.restoreSettings();
+                Hud.keepRunning(false);
             }
         }
         return state;
@@ -159,6 +194,7 @@ final class Commands {
             logs += tree.logs();
         }
         Game.resume(mc);
+        Hud.keepRunning(true);
         int before = held(ids);
         BaritoneLink.mine(Math.min(logs, MAX_COUNT), ids.toArray(String[]::new), true);
         job = new Job("chop", ids, logs, before, System.currentTimeMillis());
@@ -194,6 +230,7 @@ final class Commands {
         }
         int count = Math.max(1, Math.min(integer(request, "count", 64), MAX_COUNT));
         Game.resume(Minecraft.getInstance());
+        Hud.keepRunning(true);
         BaritoneLink.mine(count, ids.toArray(String[]::new), false);
         job = new Job("mine", ids, count, held(ids), System.currentTimeMillis());
         JsonObject answer = ok();
@@ -207,6 +244,7 @@ final class Commands {
             return needBaritone();
         }
         Game.resume(Minecraft.getInstance());
+        Hud.keepRunning(true);
         if (!BaritoneLink.execute(command)) {
             return Server.error("Baritone did not take: " + command);
         }
@@ -216,6 +254,7 @@ final class Commands {
 
     private static JsonObject stop() {
         job = null;
+        Hud.keepRunning(false);
         if (baritone() && Minecraft.getInstance().player != null) {
             BaritoneLink.stop();
         }

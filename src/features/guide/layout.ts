@@ -11,9 +11,11 @@ export interface GuideMark {
 export interface GuideView {
   marks: GuideMark[];
   banner: string | null;
+  /** In a game: what NOVA does or asks right now. */
+  status?: string | null;
 }
 
-export const EMPTY_VIEW: GuideView = { marks: [], banner: null };
+export const EMPTY_VIEW: GuideView = { marks: [], banner: null, status: null };
 
 export interface MarkLayout {
   /** Where the label bubble's corner sits, and which way it extends from there. */

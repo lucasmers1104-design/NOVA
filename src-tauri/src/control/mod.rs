@@ -12,6 +12,7 @@
 //!   and only for a limited time per request.
 
 pub mod bridge;
+pub mod hud;
 pub mod input;
 pub mod minecraft;
 pub mod overlay;
@@ -29,6 +30,8 @@ use crate::storage::Database;
 use overlay::{Mark, MarkKind};
 
 const PREFS_KEY: &str = "nova.control";
+/// What the user sees while Baritone plays for them.
+const BOT_BANNER: &str = "NOVA spielt mit Baritone · umschauen geht, WASD, Leertaste, Esc oder Klick stoppt";
 /// What the user sees while NOVA has mouse and keyboard.
 const BANNER: &str = "NOVA steuert Maus und Tastatur · Maus bewegen oder eine Taste drücken stoppt sofort";
 /// The zoomed check of a marker: this many screen pixels around it.
@@ -166,6 +169,8 @@ pub fn prefs<R: Runtime>(app: &AppHandle<R>) -> ControlPrefs {
 
 /// A Baritone job was started in this request (stopped when the request ends).
 static BRIDGE_JOB: Mutex<bool> = Mutex::new(false);
+/// NOVA worked with the game in this request (it lets Minecraft pause on focus loss again after).
+static BRIDGE_TOUCHED: Mutex<bool> = Mutex::new(false);
 
 /// When the current request started controlling a game.
 static GAME_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
@@ -199,17 +204,24 @@ pub fn turn_started() {
 
 /// The request is over: control goes back to the user.
 pub fn turn_ended<R: Runtime>(app: &AppHandle<R>) {
-    // Baritone never goes on alone after NOVA's request ended.
-    if std::mem::take(&mut *lock(&BRIDGE_JOB)) {
-        std::thread::spawn(|| {
+    // Baritone never goes on alone after NOVA's request ended, and Minecraft pauses on focus loss again.
+    let job = std::mem::take(&mut *lock(&BRIDGE_JOB));
+    let touched = std::mem::take(&mut *lock(&BRIDGE_TOUCHED));
+    if job || touched {
+        std::thread::spawn(move || {
             if let Ok(connection) = bridge::connect() {
-                let _ = bridge::call(&connection, "stop", serde_json::json!({}));
+                if job {
+                    let _ = bridge::call(&connection, "stop", serde_json::json!({}));
+                }
+                let _ = bridge::call(&connection, "release", serde_json::json!({}));
             }
         });
     }
     input::release_all();
     input::end_takeover();
     *lock(&GAME_SINCE) = None;
+    hud::answer_keys(app, false);
+    hud::done(app);
     overlay::clear(app);
 }
 
@@ -482,6 +494,8 @@ pub enum McTask {
     Goto { x: i64, y: Option<i64>, z: i64 },
     Follow { player: String },
     Farm { radius: i64 },
+    /// Crafts an item (and the planks and sticks it needs) from the inventory.
+    Craft { item: String, count: i64 },
     /// Keep watching a job that is still running.
     Wait,
     Stop,
@@ -503,16 +517,17 @@ fn require_allowed<R: Runtime>(app: &AppHandle<R>, state: &Value) -> Result<(), 
 }
 
 /// Minecraft in front, without the pause menu, so Baritone can move.
+/// Closes the pause menu and keeps Minecraft running while NOVA works with it, also when the
+/// user looks at another window (Baritone doesn't need Minecraft in front, so NOVA never pulls it there).
 fn focus_game(connection: &bridge::Connection) {
-    if let Ok((hwnd, title, front)) = minecraft::find_window() {
-        if !front {
-            if let Some(info) = pc::windows().into_iter().find(|w| w.hwnd == hwnd) {
-                let _ = pc::window_action(&pc::Target { hwnd, pid: info.pid, label: format!("{title} (javaw)") }, pc::WindowVerb::Focus);
-                std::thread::sleep(Duration::from_millis(300));
-            }
-        }
-    }
+    *lock(&BRIDGE_TOUCHED) = true;
     let _ = bridge::call(connection, "resume", serde_json::json!({}));
+}
+
+/// A bot plays for the user: they may look around; walking keys, Esc or a click stop it.
+fn take_over_relaxed<R: Runtime>(app: &AppHandle<R>) {
+    input::begin_relaxed_takeover();
+    overlay::banner(app, Some(BOT_BANNER.into()));
 }
 
 fn stop_job(connection: &bridge::Connection) {
@@ -584,6 +599,20 @@ pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<S
     let state = bridge::call(&connection, "state", serde_json::json!({}))?;
     match task {
         McTask::Status => return Ok(bridge::describe_state(&state)),
+        McTask::Craft { item, count } => {
+            focus_game(&connection);
+            hud::say(app, &format!("Crafte {count} × {}", item.trim_start_matches("minecraft:")), false);
+            let answer = bridge::call_slow(&connection, "craft", serde_json::json!({ "item": item, "count": count }));
+            let made = |value: &Value| value["made"].as_object().map(|m| m.iter().map(|(k, v)| format!("{v} {}", k.trim_start_matches("minecraft:"))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            return match answer {
+                Ok(value) => {
+                    let text = format!("Crafted: {}.", made(&value));
+                    hud::say(app, &text, false);
+                    Ok(text)
+                }
+                Err(error) => Err(format!("Crafting {item} stopped: {error}")),
+            };
+        }
         McTask::FindTrees { radius } => {
             let scan = bridge::call(&connection, "scan", serde_json::json!({ "radius": radius }))?;
             return Ok(bridge::describe_scan(&scan));
@@ -628,10 +657,11 @@ pub fn minecraft_task<R: Runtime>(app: &AppHandle<R>, task: &McTask) -> Result<S
             }
             "Watching the running job.".to_string()
         }
-        McTask::Status | McTask::FindTrees { .. } | McTask::Stop => unreachable!("handled above"),
+        McTask::Status | McTask::FindTrees { .. } | McTask::Craft { .. } | McTask::Stop => unreachable!("handled above"),
     };
     *lock(&BRIDGE_JOB) = true;
-    take_over(app);
+    take_over_relaxed(app);
+    hud::say(app, &begun, false);
     let watched = watch_job(&connection, started, limit)?;
     Ok(format!("{begun} {watched}"))
 }

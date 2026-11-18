@@ -19,7 +19,7 @@ const gradlew = join(project, process.platform === "win32" ? "gradlew.bat" : "gr
 mkdirSync(target, { recursive: true });
 // Jars of an older bridge version go.
 for (const old of readdirSync(target)) {
-  if (old.startsWith("nova-bridge-") && !old.startsWith("nova-bridge-1.1.0+")) rmSync(join(target, old));
+  if (old.startsWith("nova-bridge-") && !old.startsWith("nova-bridge-1.2.0+")) rmSync(join(target, old));
 }
 for (const mc of versions) {
   console.log(`NOVA Bridge for Minecraft ${mc} …`);
@@ -29,7 +29,7 @@ for (const mc of versions) {
     process.exit(1);
   }
   const libs = join(project, "build", "libs");
-  const jar = readdirSync(libs).find((name) => name === `nova-bridge-1.1.0+mc${mc}.jar`);
+  const jar = readdirSync(libs).find((name) => name === `nova-bridge-1.2.0+mc${mc}.jar`);
   if (!jar) {
     console.error(`No jar for ${mc} in ${libs}`);
     process.exit(1);

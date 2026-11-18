@@ -74,9 +74,14 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        assistant::on_shortcut(app);
+                        // F9/F10 are only registered while NOVA asks something in a game.
+                        if let Some(approved) = control::hud::answer_key(shortcut) {
+                            control::hud::answer(app, approved);
+                        } else {
+                            assistant::on_shortcut(app);
+                        }
                     }
                 })
                 .build(),

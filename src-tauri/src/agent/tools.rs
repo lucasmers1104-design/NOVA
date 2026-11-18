@@ -529,15 +529,16 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "minecraft",
-            description: "Minecraft through NOVA Bridge and Baritone (a pathfinding bot): the best way to do jobs in Minecraft. status: where the player is, health, inventory, whether Baritone works. find_trees: the trees around the player (radius in blocks, default 32, at most 48) with their logs and distance, and logs without leaves that players probably built. chop_trees: fells the trees within radius (nearest first, at most max_trees), walking there, chopping and picking up the wood by itself. mine: mines count of the given block ids (e.g. ['minecraft:iron_ore','minecraft:deepslate_iron_ore']). goto: walks to x, z (and y if given). follow: follows a player by name. farm: harvests and replants crops within radius. wait: keeps watching a job that is still running. stop: stops Baritone. Jobs run until done (up to 4 minutes per call, then call wait), and stop at once when the user moves the mouse or presses a key, when the player gets hurt, or at the user's time limit. Moving the player only works in singleplayer and on servers the user allowed. If it says NOVA Bridge isn't installed or running, tell the user to install it under Settings → Steuerung and restart Minecraft, and use game_control meanwhile.",
+            description: "Minecraft through NOVA Bridge and Baritone (a pathfinding bot): the best way to do jobs in Minecraft. status: where the player is, health, inventory, whether Baritone works. find_trees: the trees around the player (radius in blocks, default 32, at most 48) with their logs and distance, and logs without leaves that players probably built. chop_trees: fells the trees within radius (nearest first, at most max_trees), walking there, chopping and picking up the wood by itself. mine: mines count of the given block ids (e.g. ['minecraft:iron_ore','minecraft:deepslate_iron_ore']). goto: walks to x, z (and y if given). follow: follows a player by name. farm: harvests and replants crops within radius. craft: crafts count of an item from the inventory like a player (2×2 in the inventory, 3×3 at a crafting table within reach, or one it places from the inventory), making the planks and sticks it needs from logs first; works for planks, sticks, crafting tables, torches, chests, barrels, furnaces, ladders, bowls, bread, buckets, shields, doors, boats, slabs and wooden, stone, iron, golden and diamond tools. wait: keeps watching a job that is still running. stop: stops Baritone. Jobs run until done (up to 4 minutes per call, then call wait), and stop at once when the user moves the mouse or presses a key, when the player gets hurt, or at the user's time limit. Moving the player only works in singleplayer and on servers the user allowed. If it says NOVA Bridge isn't installed or running, tell the user to install it under Settings → Steuerung and restart Minecraft, and use game_control meanwhile.",
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["status", "find_trees", "chop_trees", "mine", "goto", "follow", "farm", "wait", "stop"] },
+                    "action": { "type": "string", "enum": ["status", "find_trees", "chop_trees", "mine", "goto", "follow", "farm", "craft", "wait", "stop"] },
+                    "item": string("craft: the item id, e.g. crafting_table, stick, oak_planks, torch, chest, furnace, stone_pickaxe, iron_sword, ladder, bread, oak_door."),
                     "radius": { "type": "integer", "description": "find_trees, chop_trees, farm: blocks around the player (default 32)." },
                     "max_trees": { "type": "integer", "description": "chop_trees: at most this many trees (default all within radius)." },
                     "blocks": { "type": "array", "items": { "type": "string" }, "description": "mine: block ids, e.g. minecraft:coal_ore." },
-                    "count": { "type": "integer", "description": "mine: how many blocks (default 64)." },
+                    "count": { "type": "integer", "description": "mine: how many blocks (default 64); craft: how many items (default 1)." },
                     "x": { "type": "integer" },
                     "y": { "type": "integer", "description": "goto: height, optional." },
                     "z": { "type": "integer" },
@@ -1953,6 +1954,13 @@ Runs with your rights (not as administrator), hidden, for at most a minute. Read
                 },
                 "follow" => McTask::Follow { player: str_arg(input, "player")?.trim().chars().take(16).collect() },
                 "farm" => McTask::Farm { radius },
+                "craft" => {
+                    let item: String = str_arg(input, "item")?.trim().to_lowercase().chars().take(80).collect();
+                    if !item.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-' | '/')) {
+                        return Err("craft needs an item id like crafting_table".into());
+                    }
+                    McTask::Craft { item, count: input["count"].as_i64().unwrap_or(1).clamp(1, 256) }
+                }
                 "wait" => McTask::Wait,
                 "stop" => McTask::Stop,
                 other => return Err(format!("Unknown minecraft action \u{201c}{other}\u{201d}")),
@@ -1968,6 +1976,7 @@ Runs with your rights (not as administrator), hidden, for at most a minute. Read
                 McTask::Goto { x, z, .. } => format!("Minecraft: nach x {x} z {z} gehen"),
                 McTask::Follow { player } => format!("Minecraft: {player} folgen"),
                 McTask::Farm { radius } => format!("Minecraft: Felder im Umkreis von {radius} Blöcken ernten"),
+                McTask::Craft { item, count } => format!("Minecraft: {count} × {} craften", item.trim_start_matches("minecraft:")),
                 McTask::Wait => "Minecraft: weiter zusehen".to_string(),
                 McTask::Stop => "Minecraft: Baritone stoppen".to_string(),
             };

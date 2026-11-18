@@ -80,3 +80,20 @@ NOVA Bridge (eigener Fabric-Mod, tools/nova-minecraft-bridge)
 - Unit-Tests: Koordinaten-Umrechnung über mehrere Monitore, Overlay-Layout, Erkennen von Nutzereingaben, Minecraft-Einstellungen, Winkel und Zielen, Schritt-Grenzen.
 - Echt auf dem Entwicklungs-PC (`cargo test --lib real_input -- --ignored`): NOVAs eigene Tasten- und Mausereignisse werden als NOVAs erkannt; echte Tastendrücke stoppen NOVA.
 - Nicht automatisch testbar, also von Hand prüfen: das Overlay-Fenster in der installierten App, ein echter Klick in einer App und Minecraft im Spiel.
+
+## NOVA im Spiel (ab 1.13.2)
+
+- **Anzeige:**
+  - Minecraft mit NOVA Bridge: Status in der Actionbar über der Hotbar; Fragen und Antworten im Chat (nur lokal, nie an den Server). Das zeichnet das Spiel selbst, also auch im exklusiven Vollbild.
+  - Andere Vollbildspiele: eine kleine Statusanzeige oben rechts im NOVA-Overlay (Fenster- und randloser Modus).
+- **Fragen:** NOVA fragt im Spiel, F9 = Ja, F10 = Nein. Die beiden Tasten sind nur reserviert, solange eine Frage offen ist (`control/hud.rs`).
+- **Baritone und Maus:**
+  - Während Baritone spielt, darf man sich umschauen: Maus, Mausrad, Chat und andere Tasten stoppen nicht.
+  - W, A, S, D, Leertaste, Shift, Esc oder ein Klick stoppen sofort.
+  - Wenn NOVA selbst Maus und Tastatur führt (Klicken in Apps, Tastensteuerung in Spielen), stoppt weiterhin jede eigene Eingabe.
+- **Kein Pausieren:** Solange NOVA mit Minecraft arbeitet, ist „Pausieren bei Fokusverlust“ aus; danach gilt wieder deine eigene Einstellung. NOVA schließt das Pausenmenü selbst und holt Minecraft für Baritone-Aufträge nicht nach vorne.
+- **Craften:**
+  - Die Bridge legt die Zutaten mit normalen Inventarklicks ins Raster und nimmt das Ergebnis mit Shift-Klick. Welches Item entsteht, entscheidet das Spiel.
+  - Wo: 2×2 im Inventar; 3×3 an einer Werkbank in Reichweite, sonst stellt NOVA eine aus dem Inventar hin (über die Nebenhand).
+  - Fehlende Bretter und Stöcke stellt NOVA vorher aus Stämmen her.
+  - Rezepte kennt NOVA bisher nur für die häufigen Vanilla-Items (Liste in `Crafting.java`).

@@ -37,8 +37,8 @@ macro_rules! bridge {
     ($versions:expr, $newest:literal, $baritone:literal, $sha:literal) => {
         Supported {
             minecraft: $versions,
-            bridge_file: concat!("nova-bridge-1.1.0+mc", $newest, ".jar"),
-            bridge: include_bytes!(concat!("../../resources/minecraft/nova-bridge-1.1.0+mc", $newest, ".jar")),
+            bridge_file: concat!("nova-bridge-1.2.0+mc", $newest, ".jar"),
+            bridge: include_bytes!(concat!("../../resources/minecraft/nova-bridge-1.2.0+mc", $newest, ".jar")),
             baritone: $baritone,
             baritone_sha256: $sha,
         }
@@ -490,9 +490,18 @@ pub fn connect() -> Result<Connection, String> {
 
 /// One request: a JSON line out, a JSON line back.
 pub fn call(connection: &Connection, cmd: &str, args: Value) -> Result<Value, String> {
+    call_within(connection, cmd, args, Duration::from_secs(12))
+}
+
+/// For what takes a while in the game (crafting many batches).
+pub fn call_slow(connection: &Connection, cmd: &str, args: Value) -> Result<Value, String> {
+    call_within(connection, cmd, args, Duration::from_secs(90))
+}
+
+fn call_within(connection: &Connection, cmd: &str, args: Value, wait: Duration) -> Result<Value, String> {
     let address = SocketAddr::from(([127, 0, 0, 1], connection.port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(|_| "NOVA Bridge antwortet nicht. Ist Minecraft geöffnet und die Bridge installiert? Nach dem Installieren Minecraft neu starten.".to_string())?;
-    stream.set_read_timeout(Some(Duration::from_secs(12))).ok();
+    stream.set_read_timeout(Some(wait)).ok();
     stream.set_write_timeout(Some(Duration::from_secs(4))).ok();
     let mut request = match args {
         Value::Object(map) => Value::Object(map),
@@ -560,7 +569,8 @@ pub fn describe_state(state: &Value) -> String {
         if inventory.is_empty() { "empty".to_string() } else { inventory },
         bot,
         if players.is_empty() { String::new() } else { format!(" Other players nearby: {players}.") },
-        if state["paused"].as_bool() == Some(true) { " The game is paused (pause menu)." } else { "" },
+        // NOVA closes the pause menu itself before it acts, so that is nothing to tell the user.
+        "",
     )
 }
 
@@ -669,7 +679,7 @@ mod tests {
         std::fs::write(dir.join("mods").join("nova-bridge-1.0.0+mc1.21.11.jar"), b"PK old").unwrap();
         let setup = tauri::async_runtime::block_on(set_up(&profile, &[], &cache)).unwrap();
         let names = jars(&dir.join("mods"));
-        assert!(names.contains(&"nova-bridge-1.1.0+mc1.21.11.jar".to_string()), "{names:?}");
+        assert!(names.contains(&"nova-bridge-1.2.0+mc1.21.11.jar".to_string()), "{names:?}");
         assert!(!names.contains(&"nova-bridge-1.0.0+mc1.21.11.jar".to_string()));
         assert!(names.contains(&"baritone-standalone-fabric-1.17.0.jar".to_string()), "the user's own Baritone stays");
         assert!(setup.placed.is_empty());

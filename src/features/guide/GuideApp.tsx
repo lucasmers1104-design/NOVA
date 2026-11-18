@@ -50,6 +50,7 @@ export function GuideApp() {
     if (import.meta.env.DEV && !isDesktop() && new URLSearchParams(window.location.search).has("demo")) {
       setView({
         banner: "NOVA steuert Maus und Tastatur · Maus bewegen oder eine Taste drücken stoppt sofort",
+        status: "NOVA fragt: Datei löschen — F9 = Ja, F10 = Nein",
         marks: [
           { x: 560, y: 420, radius: 44, label: "Hier klicken, um den Baum zu fällen.", step: "Schritt 1 von 3", kind: "guide" },
           { x: 880, y: 160, radius: 22, label: null, step: null, kind: "click" },
@@ -67,6 +68,12 @@ export function GuideApp() {
 
   return (
     <div className="guide-root" aria-live="polite">
+      {view.status && (
+        <div className="guide-status" role="status" aria-label="NOVA im Spiel">
+          <span className="guide-status-dot" aria-hidden />
+          {view.status}
+        </div>
+      )}
       {view.banner && (
         <div className="guide-banner" role="status">
           <span className="guide-banner-dot" aria-hidden />

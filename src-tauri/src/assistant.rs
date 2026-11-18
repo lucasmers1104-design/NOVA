@@ -1143,6 +1143,9 @@ pub async fn assistant_headless_done<R: Runtime>(app: AppHandle<R>, window: Webv
 /// "Hey NOVA" or a double clap: opens the panel, or asks an open one to listen.
 pub fn wake<R: Runtime>(app: &AppHandle<R>, source: crate::wake::Source, listen: bool, chime: bool, request: Option<String>) {
     let headless = in_game(app);
+    if listen && request.is_none() {
+        crate::control::hud::doing(app, "hört zu …");
+    }
     let call = WakeCall { source, listen, chime, headless, request };
     // While NOVA greets: get recognition, the voice and the AI provider's cache ready.
     if listen {

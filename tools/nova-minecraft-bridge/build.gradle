@@ -28,7 +28,7 @@ if (target == null) {
     throw new GradleException("NOVA Bridge isn't set up for Minecraft ${mc}; supported: ${supported.keySet()}")
 }
 
-version = "1.1.0+mc${mc}"
+version = "1.2.0+mc${mc}"
 group = 'dev.nova'
 base { archivesName = 'nova-bridge' }
 

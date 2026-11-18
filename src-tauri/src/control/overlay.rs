@@ -44,6 +44,8 @@ pub struct Mark {
 pub struct GuideView {
     pub marks: Vec<ViewMark>,
     pub banner: Option<String>,
+    /// In a game: what NOVA does or asks right now (a small pill, 1.13.1).
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -61,6 +63,7 @@ pub struct ViewMark {
 struct Guide {
     marks: Vec<Mark>,
     banner: Option<String>,
+    status: Option<String>,
     /// The display the window covers: x, y, width, height (physical) and its scale.
     display: Option<(i32, i32, i32, i32, f64)>,
     /// Marks of a window that is minimized right now.
@@ -97,14 +100,38 @@ pub fn to_view(display: (i32, i32, i32, i32, f64), marks: &[Mark], banner: Optio
             .map(|m| ViewMark { x: (m.x - dx) as f64 / scale, y: (m.y - dy) as f64 / scale, radius: m.radius as f64 / scale, label: m.label.clone(), step: m.step.clone(), kind: m.kind })
             .collect(),
         banner,
+        status: None,
     }
 }
 
 fn current_view() -> GuideView {
-    with(|g| match g.display {
-        Some(display) => to_view(display, if g.hidden { &[] } else { &g.marks }, g.banner.clone()),
-        None => GuideView { marks: Vec::new(), banner: g.banner.clone() },
+    with(|g| {
+        let mut view = match g.display {
+            Some(display) => to_view(display, if g.hidden { &[] } else { &g.marks }, g.banner.clone()),
+            None => GuideView { marks: Vec::new(), banner: g.banner.clone(), status: None },
+        };
+        view.status = g.status.clone();
+        view
     })
+}
+
+/// NOVA's state for a player in a fullscreen game ("hört zu", "fällt Bäume", a question);
+/// `None` hides it.
+pub fn status<R: Runtime>(app: &AppHandle<R>, text: Option<String>) {
+    let display = text.as_ref().and_then(|_| crate::control::input::foreground()).and_then(crate::control::input::client_rect).and_then(|(x, y, w, h)| display_at(app, x + w / 2, y + h / 2));
+    let changed = with(|g| {
+        let changed = g.status != text;
+        g.status = text;
+        if g.marks.is_empty() {
+            if let Some(display) = display {
+                g.display = Some(display);
+            }
+        }
+        changed
+    });
+    if changed {
+        refresh(app);
+    }
 }
 
 /// Shows a marker (replacing the others unless `keep` is set) on the display it is on.
@@ -146,6 +173,7 @@ pub fn clear<R: Runtime>(app: &AppHandle<R>) {
     with(|g| {
         g.marks.clear();
         g.banner = None;
+        g.status = None;
     });
     refresh(app);
 }
@@ -157,7 +185,7 @@ pub fn has_marks() -> bool {
 /// Puts the window over the right display and shows or hides it.
 fn refresh<R: Runtime>(app: &AppHandle<R>) {
     let view = current_view();
-    let empty = view.marks.is_empty() && view.banner.is_none();
+    let empty = view.marks.is_empty() && view.banner.is_none() && view.status.is_none();
     let Some(window) = app.get_webview_window(GUIDE_LABEL) else {
         if !empty {
             let app = app.clone();

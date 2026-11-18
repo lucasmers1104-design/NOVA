@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.2 — 2026-11-18
+
+### Added
+- **NOVA in the game**: in Minecraft with NOVA Bridge, NOVA shows above your hotbar what it is doing right now („hört zu …“, „denkt nach …“, „Fälle 4 Bäume“) and writes its answers into the chat (only on your PC, never sent to the server), so you see NOVA without leaving the game. In other fullscreen games the same shows as a small pill at the top right.
+- **Answer NOVA without leaving the game**: when NOVA needs your OK while you play, it asks in the game and **F9 = Ja, F10 = Nein** answers. The keys are only taken while NOVA asks; before, NOVA refused anything that needed an OK during a game.
+- **„Craft mir einen Crafting Table“**: NOVA crafts straight from your inventory like you would: 2×2 recipes in the inventory, 3×3 at a crafting table within reach or one it places from your inventory, and it makes the planks and sticks it needs from logs first. Planks, sticks, crafting tables, torches, chests, barrels, furnaces, ladders, bowls, bread, buckets, shields, doors, boats, slabs and wooden, stone, iron, golden and diamond tools.
+
+### Changed
+- **Look around while Baritone plays**: moving the mouse, scrolling, the chat and other keys no longer stop it; only walking (W, A, S, D), jumping, sneaking, Esc or a click do.
+- **Minecraft doesn't pause on NOVA**: while NOVA works in Minecraft, the game keeps running when you look at another window, and NOVA closes the pause menu itself instead of telling you the game is paused. NOVA no longer pulls Minecraft to the front for Baritone jobs, and Minecraft actions never ask first.
+
 ## 1.13.1 — 2026-11-17
 
 ### Added
