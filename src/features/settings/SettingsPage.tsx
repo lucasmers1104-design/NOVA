@@ -175,6 +175,8 @@ export const SEARCHABLE: readonly { label: string; section: string; words?: stri
   { label: "Spiele steuern", section: "control", words: "game control minecraft spielen bäume fällen zocken spiel steuern" },
   { label: "Höchstens pro Auftrag", section: "control", words: "zeitlimit minuten dauer spiel" },
   { label: "Erlaubte Server", section: "control", words: "minecraft server baritone bridge erlauben multiplayer" },
+  { label: "Automatisch einrichten", section: "control", words: "minecraft bridge baritone automatisch installieren modrinth prism curseforge" },
+  { label: "Anderer Client", section: "control", words: "lunar norisk feather client mods ordner minecraft" },
   { label: "Fernsteuerung", section: "remote", words: "remote control handy phone herunterfahren ausschalten neustart shutdown restart companion fernbedienung" },
   { label: "Mit Fingerabdruck bestätigen", section: "remote", words: "fingerprint biometrie bestätigung sicherheit herunterfahren" },
   { label: "Vorwarnzeit", section: "remote", words: "grace countdown warnung herunterfahren abbrechen" },

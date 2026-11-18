@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-minecraft-remove-folder"
+description = "Enables the minecraft_remove_folder command without any pre-configured scope."
+commands.allow = ["minecraft_remove_folder"]
+
+[[permission]]
+identifier = "deny-minecraft-remove-folder"
+description = "Denies the minecraft_remove_folder command without any pre-configured scope."
+commands.deny = ["minecraft_remove_folder"]

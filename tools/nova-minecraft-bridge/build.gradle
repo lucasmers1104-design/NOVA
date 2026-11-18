@@ -1,49 +1,53 @@
 // NOVA Bridge: a small client-side Fabric mod that lets NOVA (on the same PC) read the game's
-// state and drive Baritone. Built once per supported Minecraft version:
-//   gradlew build -Pmc=1.21.1     gradlew build -Pmc=1.21.11
+// state and drive Baritone. Built once per Baritone release, for the Minecraft versions that
+// release supports:   gradlew build -Pmc=1.21.11   (mc = the newest version of the group)
 // NOVA's scripts/build-minecraft-bridge.mjs builds all of them and copies the jars into
-// src-tauri/resources/minecraft/.
+// src-tauri/resources/minecraft/; control/bridge.rs lists the same table.
 plugins {
     id 'fabric-loom' version '1.14.10'
 }
 
 def mc = project.property('mc') as String
-// Minecraft version → Fabric Loader and the official Baritone release built for it
-// (https://github.com/cabaletta/baritone/releases), pinned by SHA-256.
+// Newest Minecraft of a group → the versions it covers, the official Baritone release for them
+// (https://github.com/cabaletta/baritone/releases, pinned by SHA-256) and the Java they run on.
 def supported = [
-    '1.21.1' : [loader: '0.20.1', baritone: '1.11.3', sha256: 'f9a9b17a41d7d7ad22c759058b14fd01e3319663282e66f99e18153237fa6767'],
-    '1.21.11': [loader: '0.20.1', baritone: '1.17.0', sha256: 'a1646893c2a6338ea6bf1a3bdecf2cd743ede61e31a4324bd79a82f3d03360f9'],
+    '1.20.1' : [versions: ['1.20', '1.20.1'], baritone: '1.10.5', java: 17, sha256: '2ec4cb8f94d0655864090d38b7009aa014c294aa3c09e20069842be0054acc07'],
+    '1.20.2' : [versions: ['1.20.2'], baritone: '1.10.6', java: 17, sha256: '728b1868cbd68a0ca9ff537cac6551e2eb1b5b7964957b2862af7ee6d1274df0'],
+    '1.20.4' : [versions: ['1.20.3', '1.20.4'], baritone: '1.10.7', java: 17, sha256: '8844b852b71688431d38bfa95530c888f59b68ce7eb1ed7e3e0a05bc158b7c13'],
+    '1.20.6' : [versions: ['1.20.5', '1.20.6'], baritone: '1.10.8', java: 21, sha256: 'edbea33d781e93da14bb75073622dfeb1653cdf3ccdcbc7fddfe8c7d0d3ddc02'],
+    '1.21.1' : [versions: ['1.21', '1.21.1'], baritone: '1.11.3', java: 21, sha256: 'f9a9b17a41d7d7ad22c759058b14fd01e3319663282e66f99e18153237fa6767'],
+    '1.21.3' : [versions: ['1.21.2', '1.21.3'], baritone: '1.12.0', java: 21, sha256: 'b3b36aa3d74c4df053d147ee9254b70c15f4d1e5e11a2766141a146eea3bd60b'],
+    '1.21.4' : [versions: ['1.21.4'], baritone: '1.13.1', java: 21, sha256: 'bfb79c3cdb8fe1f7697999b1f9c7f08ea29775f3b69d48ad90c387690ee67b05'],
+    '1.21.5' : [versions: ['1.21.5'], baritone: '1.14.0', java: 21, sha256: 'e7c84733fa7c86d15743866cdd46e46eb27ce8285b1a21fbc95113c6a4d0b9d8'],
+    '1.21.8' : [versions: ['1.21.6', '1.21.7', '1.21.8'], baritone: '1.15.0', java: 21, sha256: 'c58ef35a133b6ffce96a74682138ac2ee818cbc063b7c62671db9f9d7d783ebb'],
+    '1.21.10': [versions: ['1.21.9', '1.21.10'], baritone: '1.16.0', java: 21, sha256: '7a8c2d08fb6e66b2bc32dd6d78570c798186eed114e6e88f692af4e3742a2b46'],
+    '1.21.11': [versions: ['1.21.11'], baritone: '1.17.0', java: 21, sha256: 'a1646893c2a6338ea6bf1a3bdecf2cd743ede61e31a4324bd79a82f3d03360f9'],
 ]
 def target = supported[mc]
 if (target == null) {
     throw new GradleException("NOVA Bridge isn't set up for Minecraft ${mc}; supported: ${supported.keySet()}")
 }
 
-version = "1.0.0+mc${mc}"
+version = "1.1.0+mc${mc}"
 group = 'dev.nova'
 base { archivesName = 'nova-bridge' }
 
 // Baritone's API jar is only compiled against (it is a separate mod the user installs).
 def baritoneJar = file("libs/baritone-api-fabric-${target.baritone}.jar")
-tasks.register('baritoneApi') {
-    outputs.file baritoneJar
-    doLast {
-        if (!baritoneJar.exists()) {
-            baritoneJar.parentFile.mkdirs()
-            def url = "https://github.com/cabaletta/baritone/releases/download/v${target.baritone}/baritone-api-fabric-${target.baritone}.jar"
-            new URL(url).withInputStream { input -> baritoneJar.withOutputStream { it << input } }
-        }
-        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(baritoneJar.bytes).encodeHex().toString()
-        if (digest != target.sha256) {
-            baritoneJar.delete()
-            throw new GradleException("Baritone ${target.baritone} has an unexpected checksum: ${digest}")
-        }
+def fetchBaritone = {
+    if (!baritoneJar.exists()) {
+        baritoneJar.parentFile.mkdirs()
+        def url = "https://github.com/cabaletta/baritone/releases/download/v${target.baritone}/baritone-api-fabric-${target.baritone}.jar"
+        new URL(url).withInputStream { input -> baritoneJar.withOutputStream { it << input } }
+    }
+    def digest = java.security.MessageDigest.getInstance('SHA-256').digest(baritoneJar.bytes).encodeHex().toString()
+    if (digest != target.sha256) {
+        baritoneJar.delete()
+        throw new GradleException("Baritone ${target.baritone} has an unexpected checksum: ${digest}")
     }
 }
-// Loom resolves dependencies at configuration time: fetch the jar right away when it's missing.
-if (!baritoneJar.exists()) {
-    tasks.named('baritoneApi').get().actions.each { it.execute(tasks.named('baritoneApi').get()) }
-}
+// Loom resolves dependencies at configuration time, so the jar has to be there right away.
+fetchBaritone()
 
 repositories {
     mavenCentral()
@@ -52,24 +56,25 @@ repositories {
 dependencies {
     minecraft "com.mojang:minecraft:${mc}"
     mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${target.loader}"
+    modImplementation "net.fabricmc:fabric-loader:0.20.1"
     modCompileOnly files(baritoneJar)
 }
 
 processResources {
+    def versions = groovy.json.JsonOutput.toJson(target.versions)
     inputs.property 'version', project.version
-    inputs.property 'mc', mc
+    inputs.property 'versions', versions
     filesMatching('fabric.mod.json') {
-        expand version: project.version, mc: mc
+        expand version: project.version, versions: versions
     }
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.toVersion(target.java)
+    targetCompatibility = JavaVersion.toVersion(target.java)
 }
 
 tasks.withType(JavaCompile).configureEach {
-    it.options.release = 21
+    it.options.release = target.java as int
     it.options.encoding = 'UTF-8'
 }

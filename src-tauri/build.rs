@@ -179,6 +179,8 @@ fn main() {
         "control_configure",
         "control_stop",
         "minecraft_install",
+        "minecraft_add_folder",
+        "minecraft_remove_folder",
         "control_allow_server",
         "guide_ready",
         "remote_configure",

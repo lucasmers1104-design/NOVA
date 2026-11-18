@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, Gamepad2, Hand, MousePointerClick, Octagon, ServerCog } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useState } from "react";
+import { Blocks, FolderPlus, Gamepad2, Hand, MousePointerClick, Octagon, ServerCog } from "lucide-react";
 import { SettingCard, SettingLine, SliderRow } from "@/components/settings-kit";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
@@ -9,11 +11,13 @@ import { PrivacyNote, SettingsNotice, SettingsSection } from "./SettingsLayout";
 
 /** Mirrors `ControlView` in src-tauri/src/control/mod.rs. */
 export interface ControlView {
-  prefs: { games: boolean; gameMinutes: number; allowedServers: string[] };
+  prefs: { games: boolean; gameMinutes: number; allowedServers: string[]; autoSetup: boolean; customFolders: { dir: string; minecraft: string }[] };
   minecraft: { installed: boolean; running: boolean; sensitivity: number; fov: number; notes: string };
   inControl: boolean;
   profiles: MinecraftProfile[];
   bridge: { connected: boolean; inWorld: boolean; server: string | null; baritone: boolean; allowed: boolean; error: string | null } | null;
+  supportedVersions: string;
+  supportedList: string[];
 }
 
 /** Mirrors `bridge::Profile`. */
@@ -21,23 +25,27 @@ export interface MinecraftProfile {
   name: string;
   launcher: string;
   dir: string;
+  modsDir: string;
   minecraft: string | null;
   fabric: boolean;
   bridge: boolean;
   baritone: boolean;
   running: boolean;
   supported: boolean;
+  automatic: boolean;
 }
 
 /** What a profile needs before NOVA Bridge works in it. */
-export function profileLine(profile: MinecraftProfile): string {
+export function profileLine(profile: MinecraftProfile, supportedVersions = "1.20.1 bis 1.21.11", autoSetup = false): string {
   const version = profile.minecraft ? `Minecraft ${profile.minecraft}` : "Version unbekannt";
   const parts = [`${profile.launcher} · ${version}${profile.fabric ? " · Fabric" : ""}`];
   if (profile.running) parts.push("läuft gerade");
   if (!profile.fabric) parts.push("ohne Fabric: NOVA Bridge braucht ein Fabric-Profil");
-  else if (!profile.supported) parts.push(`Minecraft ${profile.minecraft ?? "?"} wird noch nicht unterstützt (1.21.1 und 1.21.11)`);
-  else if (profile.bridge && profile.baritone) parts.push("NOVA Bridge und Baritone installiert");
-  else if (profile.bridge) parts.push("NOVA Bridge installiert, Baritone fehlt");
+  else if (!profile.supported) parts.push(`Minecraft ${profile.minecraft ?? "?"} wird noch nicht unterstützt (${supportedVersions})`);
+  else if (profile.bridge && profile.baritone) parts.push("NOVA Bridge und Baritone sind drin");
+  else if (autoSetup && profile.automatic) parts.push("NOVA richtet es gleich von selbst ein");
+  else if (profile.bridge) parts.push("NOVA Bridge drin, Baritone fehlt");
+  else if (!profile.automatic) parts.push("geteilter Ordner aller Versionen: nur von Hand");
   return parts.join(" · ");
 }
 
@@ -65,6 +73,22 @@ export function minecraftLine(minecraft: ControlView["minecraft"]): string {
 export function ControlSettings() {
   const client = useQueryClient();
   const { data: view } = useQuery({ queryKey: CONTROL_KEY, queryFn: () => callNative<ControlView>("control_status"), enabled: isDesktop(), refetchInterval: 10_000 });
+  const [folderVersion, setFolderVersion] = useState<string | null>(null);
+  const addFolder = useMutation({
+    mutationFn: async (minecraft: string) => {
+      const dir = await open({ directory: true, title: "Mods-Ordner des Clients wählen" });
+      if (typeof dir !== "string") return null;
+      return callNative<ControlView>("minecraft_add_folder", { dir, minecraft });
+    },
+    onSuccess: (data) => {
+      if (data) client.setQueryData(CONTROL_KEY, data);
+    },
+    onError: (error) => notifyError("Der Ordner ließ sich nicht hinzufügen", error),
+  });
+  const removeFolder = useMutation({
+    mutationFn: (dir: string) => callNative<ControlView>("minecraft_remove_folder", { dir }),
+    onSuccess: (data) => client.setQueryData(CONTROL_KEY, data),
+  });
   const install = useMutation({
     mutationFn: (dir: string) => callNative<string>("minecraft_install", { dir }),
     onSuccess: (said) => {
@@ -79,7 +103,7 @@ export function ControlSettings() {
     onError: (error) => notifyError("Das ließ sich nicht speichern", error),
   });
   const configure = useMutation({
-    mutationFn: (update: { games?: boolean; gameMinutes?: number }) => callNative<ControlView>("control_configure", update),
+    mutationFn: (update: { games?: boolean; gameMinutes?: number; autoSetup?: boolean }) => callNative<ControlView>("control_configure", update),
     onSuccess: (data) => client.setQueryData(CONTROL_KEY, data),
     onError: (error) => notifyError("Das ließ sich nicht speichern", error),
   });
@@ -151,21 +175,61 @@ export function ControlSettings() {
       <SettingCard
         title="Minecraft mit NOVA Bridge"
         icon={Blocks}
-        description="Damit weiß NOVA genau, wo Bäume und Blöcke sind, und Baritone (ein Open-Source-Bot) läuft, baut ab und sammelt ein: „Fäll alle Bäume in meinem Umkreis“, „Bau 20 Eisen ab“, „Folge Max“, „Ernte die Felder“. Braucht ein Fabric-Profil."
+        description={`Damit weiß NOVA genau, wo Bäume und Blöcke sind, und Baritone (ein Open-Source-Bot) läuft, baut ab und sammelt ein: „Fäll alle Bäume in meinem Umkreis“, „Bau 20 Eisen ab“, „Folge Max“, „Ernte die Felder“. Für Fabric, Minecraft ${view.supportedVersions}.`}
       >
         <SettingLine label="Verbindung" description={bridgeLine(view.bridge)}>
           <Blocks size={16} className="text-fg-subtle" aria-hidden />
         </SettingLine>
+        <SettingLine
+          label="Automatisch einrichten"
+          description={
+            view.prefs.autoSetup
+              ? "An. NOVA legt NOVA Bridge und die passende Baritone-Version selbst in jedes Fabric-Profil (Modrinth, Prism, CurseForge, jedes Spiel, das sie einmal laufen sah, und deine eigenen Ordner) und nimmt sie wieder heraus, wenn ein Profil auf eine Version wechselt, die nicht passt. Sobald Minecraft läuft, verbindet sich NOVA von selbst."
+              : "Aus. NOVA richtet nur ein, wenn du bei einem Profil auf „Installieren“ klickst."
+          }
+          disabled={!view.prefs.games}
+        >
+          <Switch label="Automatisch einrichten" checked={view.prefs.autoSetup} disabled={configure.isPending || !view.prefs.games} onChange={(autoSetup) => configure.mutate({ autoSetup })} />
+        </SettingLine>
         {view.profiles.length === 0 && <SettingLine label="Profile" description="NOVA findet keine Minecraft-Installation (Minecraft Launcher, Modrinth App, Prism, CurseForge).">{null}</SettingLine>}
         {view.profiles.map((profile) => (
-          <SettingLine key={profile.dir} label={profile.name} description={profileLine(profile)}>
-            {profile.supported && !(profile.bridge && profile.baritone) ? (
-              <Button size="sm" variant="secondary" disabled={install.isPending} onClick={() => install.mutate(profile.dir)}>
-                {install.isPending && install.variables === profile.dir ? "Installiere …" : "Installieren"}
-              </Button>
-            ) : null}
+          <SettingLine key={profile.dir} label={profile.name} description={profileLine(profile, view.supportedVersions, view.prefs.autoSetup && view.prefs.games)}>
+            <span className="flex gap-2">
+              {profile.supported && !(profile.bridge && profile.baritone) && !(view.prefs.autoSetup && view.prefs.games && profile.automatic) ? (
+                <Button size="sm" variant="secondary" disabled={install.isPending} onClick={() => install.mutate(profile.dir)}>
+                  {install.isPending && install.variables === profile.dir ? "Installiere …" : "Installieren"}
+                </Button>
+              ) : null}
+              {profile.launcher === "Eigener Ordner" ? (
+                <Button size="sm" variant="ghost" disabled={removeFolder.isPending} onClick={() => removeFolder.mutate(profile.dir)}>
+                  Entfernen
+                </Button>
+              ) : null}
+            </span>
           </SettingLine>
         ))}
+        <SettingLine
+          label="Anderer Client"
+          description="Lunar, NoRisk, Feather und andere Clients legen ihre Mods an eigenen Orten ab. Version wählen, dann den Mods-Ordner des Clients (Lunar: im Profil unter Mods das Ordner-Symbol). NOVA hält ihn dann auch automatisch aktuell."
+        >
+          <span className="flex items-center gap-2">
+            <select
+              aria-label="Minecraft-Version des Clients"
+              value={folderVersion ?? view.supportedList[0] ?? ""}
+              onChange={(event) => setFolderVersion(event.target.value)}
+              className="h-9 rounded-lg border border-line bg-white/[0.04] px-2 text-[12.5px] text-fg outline-none focus:border-accent/60"
+            >
+              {view.supportedList.map((version) => (
+                <option key={version} value={version}>
+                  {version}
+                </option>
+              ))}
+            </select>
+            <Button size="sm" variant="secondary" icon={<FolderPlus size={13} aria-hidden />} disabled={addFolder.isPending} onClick={() => addFolder.mutate(folderVersion ?? view.supportedList[0] ?? "")}>
+              Mods-Ordner wählen …
+            </Button>
+          </span>
+        </SettingLine>
         <SettingLine
           label="Erlaubte Server"
           description={

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-minecraft-add-folder"
+description = "Enables the minecraft_add_folder command without any pre-configured scope."
+commands.allow = ["minecraft_add_folder"]
+
+[[permission]]
+identifier = "deny-minecraft-add-folder"
+description = "Denies the minecraft_add_folder command without any pre-configured scope."
+commands.deny = ["minecraft_add_folder"]

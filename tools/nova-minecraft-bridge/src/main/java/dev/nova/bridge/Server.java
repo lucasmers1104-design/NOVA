@@ -54,19 +54,42 @@ final class Server {
         System.out.println("[NOVA Bridge] Listening on 127.0.0.1:" + socket.getLocalPort());
     }
 
-    /** Where NOVA finds the port and the key (written atomically, so NOVA never reads half a file). */
+    /**
+     * Where NOVA finds the port and the key: in this game's config folder, and in one fixed place
+     * per running game (~/.nova/minecraft/&lt;pid&gt;.json), so NOVA connects whatever launcher started
+     * the game. Written atomically, so NOVA never reads half a file; the fixed one goes at exit.
+     */
     private static void writeConfig(int port, String token) throws IOException {
-        Path dir = FabricLoader.getInstance().getConfigDir();
-        Files.createDirectories(dir);
         JsonObject config = new JsonObject();
         config.addProperty("port", port);
         config.addProperty("token", token);
         config.addProperty("bridge", NovaBridge.VERSION);
         config.addProperty("minecraft", Game.minecraftVersion());
         config.addProperty("pid", ProcessHandle.current().pid());
-        Path temp = dir.resolve("nova-bridge.json.tmp");
-        Files.writeString(temp, GSON.toJson(config), StandardCharsets.UTF_8);
-        Files.move(temp, dir.resolve("nova-bridge.json"), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        config.addProperty("gameDir", FabricLoader.getInstance().getGameDir().toAbsolutePath().toString());
+        String json = GSON.toJson(config);
+        write(FabricLoader.getInstance().getConfigDir(), "nova-bridge.json", json);
+        try {
+            Path registry = Path.of(System.getProperty("user.home"), ".nova", "minecraft");
+            String name = ProcessHandle.current().pid() + ".json";
+            write(registry, name, json);
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    Files.deleteIfExists(registry.resolve(name));
+                } catch (IOException ignored) {
+                    // NOVA skips files of games that are gone.
+                }
+            }));
+        } catch (IOException e) {
+            System.err.println("[NOVA Bridge] Could not register in ~/.nova/minecraft: " + e);
+        }
+    }
+
+    private static void write(Path dir, String name, String json) throws IOException {
+        Files.createDirectories(dir);
+        Path temp = dir.resolve(name + ".tmp");
+        Files.writeString(temp, json, StandardCharsets.UTF_8);
+        Files.move(temp, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     private static void serve(Socket client, String token) {

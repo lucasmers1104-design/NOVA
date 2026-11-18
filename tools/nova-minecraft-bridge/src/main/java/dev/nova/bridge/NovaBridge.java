@@ -13,7 +13,7 @@ import net.fabricmc.api.ClientModInitializer;
  * player like a person at the keyboard would. NOVA decides on which servers that is allowed.
  */
 public final class NovaBridge implements ClientModInitializer {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     @Override
     public void onInitializeClient() {

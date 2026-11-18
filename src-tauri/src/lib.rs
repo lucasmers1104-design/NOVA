@@ -365,6 +365,8 @@ pub fn run() {
             control::control_configure,
             control::control_stop,
             control::minecraft_install,
+            control::minecraft_add_folder,
+            control::minecraft_remove_folder,
             control::control_allow_server,
             control::overlay::guide_ready,
             remote::remote_configure,

@@ -5,14 +5,16 @@ import * as native from "@/lib/native";
 import { renderWithQuery } from "@/test/render";
 import { bridgeLine, ControlSettings, type ControlView, type MinecraftProfile, minecraftLine, profileLine } from "./ControlSettings";
 
-const PROFILE: MinecraftProfile = { name: "ModTest", launcher: "Modrinth", dir: "C:\\mc\\ModTest", minecraft: "1.21.11", fabric: true, bridge: false, baritone: false, running: true, supported: true };
+const PROFILE: MinecraftProfile = { name: "ModTest", launcher: "Modrinth", dir: "C:\\mc\\ModTest", modsDir: "C:\\mc\\ModTest\\mods", minecraft: "1.21.11", fabric: true, bridge: false, baritone: false, running: true, supported: true, automatic: false };
 
 const VIEW: ControlView = {
-  prefs: { games: false, gameMinutes: 10, allowedServers: [] },
+  prefs: { games: false, gameMinutes: 10, allowedServers: [], autoSetup: true, customFolders: [] },
   minecraft: { installed: true, running: false, sensitivity: 0.5, fov: 70, notes: "" },
   inControl: false,
   profiles: [PROFILE, { ...PROFILE, name: "Server", dir: "C:\\mc\\Server", minecraft: "26.3", supported: false, running: false }],
   bridge: { connected: true, inWorld: true, server: "mc.friends.example", baritone: true, allowed: false, error: null },
+  supportedVersions: "1.20.1 bis 1.21.11",
+  supportedList: ["1.21.11", "1.21.10", "1.21.1", "1.20.1"],
 };
 
 describe("ControlSettings", () => {
@@ -55,6 +57,14 @@ describe("ControlSettings", () => {
     expect(call).toHaveBeenCalledWith("minecraft_install", { dir: PROFILE.dir });
   });
 
+  it("switches automatic setup", async () => {
+    const user = userEvent.setup();
+    call.mockImplementation(async (command: string, args?: Record<string, unknown>) => (command === "control_configure" ? { ...VIEW, prefs: { ...VIEW.prefs, games: true, ...args } } : { ...VIEW, prefs: { ...VIEW.prefs, games: true } }));
+    renderWithQuery(<ControlSettings />);
+    await user.click(await screen.findByRole("switch", { name: "Automatisch einrichten" }));
+    expect(call).toHaveBeenCalledWith("control_configure", { autoSetup: false });
+  });
+
   it("allows the current server only when the user clicks it", async () => {
     const user = userEvent.setup();
     renderWithQuery(<ControlSettings />);
@@ -66,6 +76,8 @@ describe("ControlSettings", () => {
     expect(profileLine(PROFILE)).toContain("läuft gerade");
     expect(profileLine({ ...PROFILE, minecraft: "26.3", supported: false })).toContain("noch nicht unterstützt");
     expect(profileLine({ ...PROFILE, fabric: false, supported: false })).toContain("ohne Fabric");
+    expect(profileLine({ ...PROFILE, automatic: true }, "1.20.1 bis 1.21.11", true)).toContain("von selbst");
+    expect(profileLine({ ...PROFILE, bridge: true, baritone: true }, "x", true)).toContain("sind drin");
     expect(bridgeLine(null)).toContain("läuft gerade nicht");
     expect(bridgeLine({ connected: false, inWorld: false, server: null, baritone: false, allowed: false, error: "x" })).toContain("antwortet nicht");
     expect(bridgeLine({ connected: true, inWorld: true, server: "singleplayer", baritone: true, allowed: true, error: null })).toContain("Bäume fällen");

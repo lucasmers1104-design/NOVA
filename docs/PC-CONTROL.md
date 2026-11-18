@@ -59,8 +59,21 @@ NOVA Bridge (eigener Fabric-Mod, tools/nova-minecraft-bridge)
 - **Ein Auftrag:** NOVA holt Minecraft nach vorne, schließt das Pausenmenü und gibt Baritone den Auftrag. Dann schaut sie jede Sekunde nach: Fortschritt (eingesammelte Stämme), Leben, Ende. Nach 4 Minuten meldet sie den Zwischenstand und schaut weiter. Am Ende des NOVA-Auftrags wird Baritone immer gestoppt.
 - **Stoppen:** eigene Maus oder Taste, „Stopp“, Leben ≤ 6 oder 8 Punkte verloren, Tod, Zeitlimit.
 - **Server:** Bewegen nur im Einzelspieler (auch im LAN geöffnet) und auf Servern, die in Einstellungen → Steuerung erlaubt sind. Lesen geht überall.
-- **Installation:** Einstellungen → Steuerung zeigt alle gefundenen Profile (Minecraft Launcher, Modrinth App, Prism, CurseForge). „Installieren“ legt die passende Bridge (in NOVA eingebaut) und die offizielle Baritone-Version von GitHub in den Mods-Ordner; Baritone wird gegen eine feste SHA-256-Prüfsumme geprüft. Danach Minecraft neu starten.
-- **Unterstützt:** Fabric, Minecraft 1.21.1 (Baritone 1.11.3) und 1.21.11 (Baritone 1.17.0). Neue Versionen: in `tools/nova-minecraft-bridge/build.gradle` und `control/bridge.rs` eintragen, dann `node scripts/build-minecraft-bridge.mjs` (braucht JDK 21).
+- **Automatisch (Standard):** Solange „Spiele steuern“ an ist, prüft NOVA kurz nach dem Start und dann alle 30 Sekunden alle Profile:
+  - **Wo:** Modrinth App (Version und Loader aus ihrer `app.db`, nur lesend), Prism/MultiMC (`mmc-pack.json`), CurseForge (`minecraftinstance.json`), jedes Spiel, das NOVA laufen sah (`--gameDir` des Java-Prozesses, Version aus `logs/latest.log`), und eigene Mods-Ordner.
+  - **Was:** In jedes Fabric-Profil mit eigener Version kommen die passende Bridge und die passende Baritone-Version.
+  - **Aufräumen:** Wechselt ein Profil auf eine Version, die nicht passt, nimmt NOVA die eigene Bridge und das von ihr gelegte Baritone wieder heraus. So startet Minecraft nie wegen NOVA nicht.
+  - **Nie angefasst:** ein Baritone, das du selbst installiert hast.
+  - **Geteilter Ordner:** `.minecraft` des Minecraft Launchers wird von allen Versionen genutzt und deshalb nur von Hand eingerichtet.
+  - **Ohne doppelte Downloads:** Baritone wird einmal von GitHub geladen, gegen eine feste SHA-256-Prüfsumme geprüft und im NOVA-Datenordner zwischengespeichert.
+- **Automatisch verbinden:** Jede Bridge trägt sich beim Start in `%USERPROFILE%\.nova\minecraft\<pid>.json` ein (Port, Schlüssel, Version, Spielordner) und beim Beenden wieder aus. NOVA nimmt das neueste laufende Spiel, egal welcher Launcher es gestartet hat. Einträge beendeter Spiele räumt NOVA weg.
+- **Andere Clients (Lunar, NoRisk, Feather):**
+  - Diese Clients legen ihre Mods an eigenen Orten ab. Unter Einstellungen → Steuerung → „Anderer Client“ wählst du einmal die Version und den Mods-Ordner; danach hält NOVA ihn aktuell.
+  - Ob ein Client fremde Fabric-Mods überhaupt lädt, entscheidet der Client. Lunar kann das laut Lunar ab 1.16.5 nur mit Fabric-Mods.
+- **Unterstützt:** Fabric, Minecraft 1.20.1 bis 1.21.11. Je Baritone-Release gibt es eine Bridge:
+  - 1.20.x läuft mit Java 17, ab 1.20.5 mit Java 21.
+  - Neue Versionen: in `tools/nova-minecraft-bridge/build.gradle` und `control/bridge.rs` eintragen, dann `node scripts/build-minecraft-bridge.mjs` (braucht JDK 21).
+  - Minecraft 26.x bräuchte Java 25 zum Bauen und ist noch nicht dabei.
 
 ## Getestet
 

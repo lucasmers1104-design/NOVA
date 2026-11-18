@@ -160,6 +160,8 @@
     "allow-control-configure",
     "allow-control-stop",
     "allow-minecraft-install",
+    "allow-minecraft-add-folder",
+    "allow-minecraft-remove-folder",
     "allow-control-allow-server",
     "allow-remote-configure",
     "allow-remote-wol-check",

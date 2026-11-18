@@ -207,7 +207,7 @@ describe("what the search can find", () => {
     ai_key_status: { anthropic: false, openai: false, gemini: false },
     telemetry_status: TELEMETRY,
     pronunciation_list: [],
-    control_status: { prefs: { games: false, gameMinutes: 10, allowedServers: [] }, minecraft: { installed: false, running: false, sensitivity: 0.5, fov: 70, notes: "" }, inControl: false, profiles: [], bridge: null },
+    control_status: { prefs: { games: false, gameMinutes: 10, allowedServers: [], autoSetup: true, customFolders: [] }, minecraft: { installed: false, running: false, sensitivity: 0.5, fov: 70, notes: "" }, inControl: false, profiles: [], bridge: null, supportedVersions: "1.20.1 bis 1.21.11", supportedList: ["1.21.11"] },
     remote_status: {
       enabled: false,
       requireFingerprint: true,

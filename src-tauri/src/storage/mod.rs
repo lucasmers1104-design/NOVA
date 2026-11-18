@@ -168,7 +168,7 @@ pub async fn settings_get(db: tauri::State<'_, Database>, key: String) -> Comman
 /// NOVA remembers don't change through a page writing a setting directly.
 fn rust_owned(key: &str) -> bool {
     // SECURITY: remote shutdown and game control are switched on only through their own checked commands.
-    if key.starts_with("nova.remote") || key == "nova.control" {
+    if key.starts_with("nova.remote") || key.starts_with("nova.control") {
         return true;
     }
     // SECURITY: "nova.companion" holds the phone allowlist; only the checked companion commands change it.

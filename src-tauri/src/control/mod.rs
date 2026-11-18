@@ -45,11 +45,110 @@ pub struct ControlPrefs {
     pub game_minutes: u32,
     /// Servers where NOVA may move the player with Baritone (singleplayer always).
     pub allowed_servers: Vec<String>,
+    /// NOVA keeps its bridge and Baritone in every Fabric profile by itself (1.13.2).
+    pub auto_setup: bool,
+    /// Mods folders of clients NOVA can't find by itself (Lunar, NoRisk, Feather).
+    pub custom_folders: Vec<bridge::CustomFolder>,
 }
 
 impl Default for ControlPrefs {
     fn default() -> Self {
-        ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new() }
+        ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new(), auto_setup: true, custom_folders: Vec::new() }
+    }
+}
+
+/// What NOVA remembers about Minecraft folders: games it saw running (their folders) and the
+/// Baritone jars it put somewhere (only those it may take out again).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct MinecraftMemory {
+    seen: Vec<String>,
+    placed: Vec<String>,
+}
+
+const MEMORY_KEY: &str = "nova.control.minecraft";
+
+fn memory<R: Runtime>(app: &AppHandle<R>) -> MinecraftMemory {
+    app.try_state::<Database>()
+        .and_then(|db| db.with(|c| crate::storage::kv_get(c, MEMORY_KEY)).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_memory<R: Runtime>(app: &AppHandle<R>, memory: &MinecraftMemory) {
+    if let (Ok(raw), Some(db)) = (serde_json::to_string(memory), app.try_state::<Database>()) {
+        let _ = db.with(|c| crate::storage::kv_set(c, MEMORY_KEY, &raw));
+    }
+}
+
+fn seen_dirs(memory: &MinecraftMemory) -> Vec<std::path::PathBuf> {
+    memory.seen.iter().map(std::path::PathBuf::from).collect()
+}
+
+fn known_profiles<R: Runtime>(app: &AppHandle<R>) -> Vec<bridge::Profile> {
+    bridge::profiles(&seen_dirs(&memory(app)), &prefs(app).custom_folders)
+}
+
+/// Where NOVA keeps the Baritone jars it downloaded (so the next profile needs no download).
+fn baritone_cache<R: Runtime>(app: &AppHandle<R>) -> std::path::PathBuf {
+    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("minecraft")
+}
+
+/// Sets one profile up and remembers what NOVA placed or took away.
+async fn set_up_profile<R: Runtime>(app: &AppHandle<R>, profile: &bridge::Profile) -> Result<bridge::Setup, String> {
+    let ours: Vec<std::path::PathBuf> = memory(app).placed.iter().map(std::path::PathBuf::from).collect();
+    let setup = bridge::set_up(profile, &ours, &baritone_cache(app)).await?;
+    if !setup.placed.is_empty() || !setup.removed.is_empty() {
+        let mut memory = memory(app);
+        memory.placed.retain(|p| !setup.removed.iter().any(|r| r.display().to_string() == *p));
+        for placed in &setup.placed {
+            let placed = placed.display().to_string();
+            if !memory.placed.contains(&placed) {
+                memory.placed.push(placed);
+            }
+        }
+        save_memory(app, &memory);
+    }
+    Ok(setup)
+}
+
+/// One round of keeping things set up: games running now are remembered (any launcher), and
+/// every profile with its own folder gets NOVA Bridge and Baritone for its version.
+async fn keep_set_up<R: Runtime>(app: &AppHandle<R>) {
+    let prefs = prefs(app);
+    if !prefs.games || !prefs.auto_setup {
+        return;
+    }
+    let running = tauri::async_runtime::spawn_blocking(bridge::running_game_dirs).await.unwrap_or_default();
+    let mut memory = memory(app);
+    let mut changed = false;
+    for dir in running {
+        let dir = dir.display().to_string();
+        if !memory.seen.iter().any(|s| s.eq_ignore_ascii_case(&dir)) {
+            memory.seen.push(dir);
+            changed = true;
+        }
+    }
+    if memory.seen.len() > 40 {
+        let drop = memory.seen.len() - 40;
+        memory.seen.drain(..drop);
+    }
+    if changed {
+        save_memory(app, &memory);
+    }
+    let profiles = {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || known_profiles(&app)).await.unwrap_or_default()
+    };
+    for profile in profiles.iter().filter(|p| p.automatic) {
+        match set_up_profile(app, profile).await {
+            Ok(setup) if !setup.said.is_empty() => {
+                let later = if profile.running { " Ab dem nächsten Start von Minecraft dabei." } else { "" };
+                crate::assistant::notify(app, "NOVA Bridge", &format!("{}.{later}", setup.said.join(". ")));
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("[NOVA] Minecraft setup of {}: {error}", profile.name),
+        }
     }
 }
 
@@ -77,10 +176,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Wires "the user took back control" to cancelling NOVA's request. Called once at start.
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
-    let app = app.clone();
+    let handle = app.clone();
     input::on_user_takes_over(move || {
-        crate::agent::cancel_run(&app);
-        overlay::clear(&app);
+        crate::agent::cancel_run(&handle);
+        overlay::clear(&handle);
+    });
+    // Minecraft profiles stay set up by themselves: soon after start, then twice a minute.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        loop {
+            keep_set_up(&app).await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
     });
 }
 
@@ -552,6 +660,10 @@ pub struct ControlView {
     pub profiles: Vec<bridge::Profile>,
     /// The bridge of the running game answers, and where it plays.
     pub bridge: Option<BridgeInfo>,
+    /// "1.20.1 bis 1.21.11"
+    pub supported_versions: String,
+    /// Every Minecraft version NOVA Bridge supports, newest first.
+    pub supported_list: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -566,7 +678,9 @@ pub struct BridgeInfo {
 }
 
 fn bridge_info(prefs: &ControlPrefs) -> Option<BridgeInfo> {
-    bridge::running_game_dir()?;
+    if bridge::registered().is_empty() && bridge::running_game_dir().is_none() {
+        return None;
+    }
     Some(match bridge::connect().and_then(|c| bridge::call(&c, "state", serde_json::json!({}))) {
         Ok(state) => {
             let server = state["server"].as_str().map(str::to_string);
@@ -601,7 +715,9 @@ fn view<R: Runtime>(app: &AppHandle<R>) -> ControlView {
         },
         in_control: input::in_takeover(),
         bridge: bridge_info(&prefs(app)),
-        profiles: bridge::profiles(),
+        profiles: known_profiles(app),
+        supported_versions: bridge::supported_range(),
+        supported_list: bridge::BRIDGES.iter().rev().flat_map(|b| b.minecraft.iter().rev().map(|v| v.to_string())).collect(),
     }
 }
 
@@ -611,8 +727,11 @@ pub async fn control_status<R: Runtime>(app: AppHandle<R>) -> Result<ControlView
 }
 
 #[tauri::command]
-pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool>, game_minutes: Option<u32>) -> Result<ControlView, String> {
+pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool>, game_minutes: Option<u32>, auto_setup: Option<bool>) -> Result<ControlView, String> {
     let mut next = prefs(&app);
+    if let Some(auto_setup) = auto_setup {
+        next.auto_setup = auto_setup;
+    }
     if let Some(games) = games {
         next.games = games;
     }
@@ -620,6 +739,10 @@ pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool
         next.game_minutes = minutes.clamp(1, 60);
     }
     save_prefs(&app, &next)?;
+    if next.games && next.auto_setup {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { keep_set_up(&app).await });
+    }
     if !next.games {
         input::release_all();
     }
@@ -629,12 +752,58 @@ pub async fn control_configure<R: Runtime>(app: AppHandle<R>, games: Option<bool
 /// Installs NOVA Bridge and Baritone into one of the profiles NOVA found (only those).
 #[tauri::command]
 pub async fn minecraft_install<R: Runtime>(app: AppHandle<R>, dir: String) -> Result<String, String> {
-    let known = tauri::async_runtime::spawn_blocking(bridge::profiles).await.map_err(|e| e.to_string())?;
+    let known = {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || known_profiles(&app)).await.map_err(|e| e.to_string())?
+    };
     // SECURITY: the page names a profile; NOVA writes only into folders it found itself.
     let profile = known.into_iter().find(|p| p.dir == dir).ok_or("Dieses Minecraft-Profil kennt NOVA nicht.")?;
-    let said = bridge::install(std::path::Path::new(&profile.dir)).await?;
-    let _ = app;
-    Ok(said)
+    if !profile.fabric {
+        return Err("Dieses Profil nutzt kein Fabric. NOVA Bridge und Baritone brauchen Fabric.".into());
+    }
+    if !profile.supported {
+        return Err(format!("Minecraft {} unterstützt NOVA Bridge noch nicht (unterstützt: {}).", profile.minecraft.as_deref().unwrap_or("?"), bridge::supported_range()));
+    }
+    let setup = set_up_profile(&app, &profile).await?;
+    let mut said = if setup.said.is_empty() { vec!["NOVA Bridge und Baritone waren schon da".to_string()] } else { setup.said };
+    if profile.running {
+        said.push("Starte Minecraft neu, damit beides geladen wird".into());
+    }
+    Ok(said.join(". ") + ".")
+}
+
+/// A mods folder of a client NOVA can't find by itself (Lunar, NoRisk, Feather), picked by
+/// the user in Windows' folder dialog, with the Minecraft version it runs.
+#[tauri::command]
+pub async fn minecraft_add_folder<R: Runtime>(app: AppHandle<R>, dir: String, minecraft: String) -> Result<ControlView, String> {
+    let path = std::path::PathBuf::from(dir.trim());
+    if !path.is_absolute() || !path.is_dir() {
+        return Err("Diesen Ordner gibt es nicht.".into());
+    }
+    // SECURITY: NOVA only ever writes its own two jars there; still, only a folder that is
+    // plainly a mods folder (its path says so) is taken.
+    let lower = path.to_string_lossy().to_lowercase();
+    if !lower.split(['\\', '/']).any(|part| part.starts_with("mods") || part.starts_with("fabric")) {
+        return Err("Das sieht nicht nach einem Mods-Ordner aus. Wähle den Ordner, in den der Client seine Mods legt (z. B. „mods“).".into());
+    }
+    if bridge::supported(minecraft.trim()).is_none() {
+        return Err(format!("Minecraft {} unterstützt NOVA Bridge noch nicht (unterstützt: {}).", minecraft.trim(), bridge::supported_range()));
+    }
+    let mut next = prefs(&app);
+    let dir = path.display().to_string();
+    next.custom_folders.retain(|f| !f.dir.eq_ignore_ascii_case(&dir));
+    next.custom_folders.push(bridge::CustomFolder { dir, minecraft: minecraft.trim().to_string() });
+    save_prefs(&app, &next)?;
+    keep_set_up(&app).await;
+    tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn minecraft_remove_folder<R: Runtime>(app: AppHandle<R>, dir: String) -> Result<ControlView, String> {
+    let mut next = prefs(&app);
+    next.custom_folders.retain(|f| !f.dir.eq_ignore_ascii_case(dir.trim()));
+    save_prefs(&app, &next)?;
+    tauri::async_runtime::spawn_blocking(move || view(&app)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -666,8 +835,8 @@ mod tests {
     #[test]
     fn prefs_default_to_no_games() {
         let prefs: ControlPrefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs, ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new() });
-        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "games": false, "gameMinutes": 10, "allowedServers": [] }));
+        assert_eq!(prefs, ControlPrefs { games: false, game_minutes: 10, allowed_servers: Vec::new(), auto_setup: true, custom_folders: Vec::new() });
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), serde_json::json!({ "games": false, "gameMinutes": 10, "allowedServers": [], "autoSetup": true, "customFolders": [] }));
         let allowed = ControlPrefs { allowed_servers: vec!["mc.friends.example".into()], ..ControlPrefs::default() };
         assert!(server_allowed(&allowed, "singleplayer") && server_allowed(&allowed, "MC.friends.example") && !server_allowed(&allowed, "hypixel.net"));
     }
