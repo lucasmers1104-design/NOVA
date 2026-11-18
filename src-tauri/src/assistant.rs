@@ -1309,12 +1309,55 @@ fn watch_taskbar<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Whether Windows reports a fullscreen app, game or presentation in front.
+/// Whether a fullscreen app, game or presentation is in front. Windows' own report says
+/// "busy" for any window that covers a display, also for a while after it closed and for
+/// NOVA's own overlay; NOVA hid its island and dot then (1.13.2 fix). So "busy" counts only
+/// when the window in front really fills its display and isn't NOVA's.
 #[cfg(windows)]
 pub(crate) fn fullscreen_in_front() -> bool {
     use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
     // SAFETY: a read-only query of the shell's notification state.
-    matches!(unsafe { SHQueryUserNotificationState() }, Ok(s) if s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE)
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(s) if s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE => true,
+        Ok(s) if s == QUNS_BUSY => foreground_fills_display(),
+        _ => false,
+    }
+}
+
+/// The window in front belongs to another program and covers its whole display.
+#[cfg(windows)]
+fn foreground_fills_display() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId};
+    // SAFETY: plain queries with valid out pointers.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        if pid == std::process::id() {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(window, &mut rect).is_err() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+        covers((rect.left, rect.top, rect.right, rect.bottom), (info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom))
+    }
+}
+
+/// `window` covers all of `display` (left, top, right, bottom); fullscreen windows often reach
+/// a few pixels beyond. The desktop and maximized windows stop at the taskbar, so they don't.
+pub(crate) fn covers(window: (i32, i32, i32, i32), display: (i32, i32, i32, i32)) -> bool {
+    window.0 <= display.0 && window.1 <= display.1 && window.2 >= display.2 && window.3 >= display.3
 }
 
 #[cfg(not(windows))]
@@ -2155,6 +2198,32 @@ mod tests {
         // A timer rings in the panel's page; and 0 minutes means "keep it".
         assert!(!panel_may_retire(false, true, minutes(60), 5, true));
         assert!(!panel_may_retire(false, true, minutes(600), 0, false));
+    }
+
+    /// On this PC: `cargo test --lib real_fullscreen_state -- --ignored --nocapture`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn real_fullscreen_state() {
+        use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+        // SAFETY: read-only query.
+        let raw = unsafe { SHQueryUserNotificationState() };
+        eprintln!("Windows reports: {raw:?} (2 = busy, 3 = D3D fullscreen, 4 = presentation, 5 = accepts notifications)");
+        eprintln!("foreground fills its display: {}, NOVA counts it as fullscreen: {}", foreground_fills_display(), fullscreen_in_front());
+    }
+
+    #[test]
+    fn only_a_window_filling_its_display_counts_as_fullscreen() {
+        let display = (0, 0, 1920, 1080);
+        // A game, also one reaching past the edges.
+        assert!(covers((0, 0, 1920, 1080), display));
+        assert!(covers((-8, -8, 1928, 1088), display));
+        // A maximized window ends above the taskbar; NOVA's overlay is a pixel short.
+        assert!(!covers((-8, -8, 1928, 1040), display));
+        assert!(!covers((0, 0, 1920, 1079), display));
+        // On the second display, not the first.
+        assert!(!covers((1920, 0, 3840, 1080), display));
+        assert!(covers((1920, 0, 3840, 1080), (1920, 0, 3840, 1080)));
     }
 
     #[test]

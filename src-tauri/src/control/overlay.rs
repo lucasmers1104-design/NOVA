@@ -201,7 +201,9 @@ fn refresh<R: Runtime>(app: &AppHandle<R>) {
     }
     if let Some((x, y, w, h, _)) = with(|g| g.display) {
         let _ = window.set_position(PhysicalPosition::new(x, y));
-        let _ = window.set_size(PhysicalSize::new(w as u32, h as u32));
+        // One pixel short of the display: a window covering a whole display counts as a
+        // fullscreen app to Windows, and NOVA would hide its island and dot because of it.
+        let _ = window.set_size(PhysicalSize::new(w as u32, (h - 1).max(1) as u32));
         // Once more: the size can change the scale when the window moved displays.
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }

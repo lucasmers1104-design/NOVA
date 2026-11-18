@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.3 — 2026-11-18
+
+### Fixed
+- **Nova Island and the NOVA dot no longer vanish**: Windows often reports "a fullscreen app is running" when none is, for a while after a game or video, and since 1.13 also because of NOVA's own overlay. NOVA took that at its word and hid the island and the dot (and asked in-game with F9/F10 although you weren't playing). NOVA now checks itself whether the window in front really fills its display and isn't one of NOVA's, and its overlay stays a pixel short of fullscreen.
+
 ## 1.13.2 — 2026-11-18
 
 ### Added
