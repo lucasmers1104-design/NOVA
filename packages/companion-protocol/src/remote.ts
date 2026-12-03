@@ -15,7 +15,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { b64, concat, dh, randomBytes, unb64, utf8 } from "./crypto";
-import type { PowerAction } from "./messages";
+import type { ApprovalMode, PowerAction } from "./messages";
 
 export interface RemoteKeys {
   /** Phone → PC. */
@@ -55,6 +55,11 @@ export function openBox(key: Uint8Array, deviceId: string, direction: Direction,
 /** SECURITY: the fingerprint-bound approval key confirms exactly this command. */
 export function powerProof(approvalKey: Uint8Array, id: string, action: PowerAction, ts: number): string {
   return b64(hmac(sha256, approvalKey, utf8(`${id}|power|${action}|${ts}`)));
+}
+
+/** SECURITY: the fingerprint-bound approval key confirms exactly this mode change (`mode.set`). */
+export function modeProof(approvalKey: Uint8Array, id: string, mode: ApprovalMode, ts: number): string {
+  return b64(hmac(sha256, approvalKey, utf8(`${id}|mode|${mode}|${ts}`)));
 }
 
 /** The relay's Authorization header for a phone: "NovaPhone <mailbox>:<deviceId>:<token>". */

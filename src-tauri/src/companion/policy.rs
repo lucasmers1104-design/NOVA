@@ -45,10 +45,24 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         Media { .. } | SetTimer { .. } | CancelTimers(_) | OpenUrl(_) => Tier::Free,
         // Calling off a shutdown only makes things safer.
         CancelPower | PowerStatus => Tier::Free,
-        // SECURITY: a shell from the phone is one stolen phone away from everything.
-        PowerShell { .. } => Tier::Never,
-        // Mouse, markers and games act on what is in front of the PC: only there.
-        ShowOnScreen { .. } | ClearMarks | Mouse { .. } | GameControl { .. } | Minecraft(_) => Tier::Never,
+        // Decided 2026-12-03 (1.13.4): the phone may do at the PC what the user can, typing and
+        // sending in terminals and apps included. SECURITY: a PowerShell command is shown on the
+        // phone and needs the fingerprint every time, in every mode (`always_asked`).
+        PowerShell { .. } => Tier::Approve,
+        // Since 1.13.4 NOVA works mouse, keyboard and games for the phone too (decided
+        // 2026-12-03). Looking, moving the pointer and markers without waiting change nothing.
+        Mouse { action: crate::control::MouseAction::Move, .. } | ClearMarks => Tier::Free,
+        GameControl { steps, .. } if steps.is_empty() => Tier::Free,
+        Minecraft(crate::control::McTask::Status | crate::control::McTask::FindTrees { .. } | crate::control::McTask::Wait | crate::control::McTask::Stop) => Tier::Free,
+        GameControl { .. } | Minecraft(_) => Tier::Approve,
+        // Waiting until the user clicks the marked spot needs someone at the PC.
+        ShowOnScreen { wait, .. } => {
+            if *wait {
+                Tier::Never
+            } else {
+                Tier::Free
+            }
+        }
         // "Sag Bescheid, wenn …": only a notice. With a routine attached it would act by itself later.
         StartWatching { input, .. } => {
             if input["routine"].is_string() {
@@ -77,11 +91,20 @@ pub fn tier(action: &Action, allowlist: &[AllowedApp]) -> Tier {
         | UseElement { .. } | SpotifyPlay { .. } | SpotifyPlayFromLibrary(_) | SpotifyLibrary | ChangeGameSettings { .. } | RestoreGameSettings(_)
         | VirusScan(_) | CleanUp { .. } | Uninstall { .. } | Power { .. } | ReadClipboard | CopyToClipboard(_) | YoutubePlay(_) | YoutubeKey(_)
         | SetAudioApp { .. } | SetOutput(_) | RunRoutine(_) | StopWatching(_) | Remember(_) | UpdateMemory(_) | Forget(_) | Tidy(_) | UndoTidy | ReadFile { .. }
-        | BrowserRead(_) | SavePronunciation(_) | DeletePronunciation { .. } | Clip { .. } | SendClip(_) | DiscordSend(_) | RelaySend { .. } | RelayAnnounce { .. } => Tier::Approve,
-        // Never from the phone: lasting automation (a setting), changes to the Spotify
-        // account, and working websites (buying and signing in can't be ruled out in code).
-        SaveRoutine(_) | DeleteRoutine(_) | SpotifyControl(_) | BrowserUse { .. } => Tier::Never,
+        | BrowserRead(_) | SavePronunciation(_) | DeletePronunciation { .. } | Clip { .. } | SendClip(_) | DiscordSend(_) | RelaySend { .. } | RelayAnnounce { .. }
+        // Since 1.13.4: clicks, working websites and Spotify's buttons, like at the PC.
+        | Mouse { .. } | BrowserUse { .. } | SpotifyControl(_) => Tier::Approve,
+        // Never from the phone: lasting automation, which would act by itself later.
+        SaveRoutine(_) | DeleteRoutine(_) => Tier::Never,
     }
+}
+
+/// SECURITY: asked with the fingerprint in every mode, Auto included: a PowerShell command
+/// (as at the PC, where it is always shown first) and shutting down or restarting the PC
+/// (the phone's settings promise that the chat always asks before those).
+pub fn always_asked(action: &Action) -> bool {
+    use crate::agent::everyday::Power;
+    matches!(action, Action::PowerShell { .. } | Action::Power { action: Power::Shutdown | Power::Restart, .. })
 }
 
 #[cfg(test)]
@@ -121,13 +144,39 @@ mod tests {
     }
 
     #[test]
-    fn lasting_automation_and_websites_are_never_from_the_phone() {
+    fn lasting_automation_is_never_from_the_phone() {
         assert_eq!(tier(&Action::SaveRoutine(Routine::default()), &[]), Tier::Never);
         assert_eq!(tier(&Action::StartWatching { what: "game_ready".into(), input: json!({ "routine": "Gaming" }) }, &[]), Tier::Never);
         assert_eq!(tier(&Action::StartWatching { what: "game_ready".into(), input: json!({ "game": "Fortnite" }) }, &[]), Tier::Free);
-        let window = crate::agent::pc::Target { hwnd: 1, pid: 1, label: "Browser".into() };
-        let browse = Action::BrowserUse { target: window, element: "Kaufen".into(), kind: None, index: 0, text: None, submit: true };
-        assert_eq!(tier(&browse, &[]), Tier::Never);
+    }
+
+    #[test]
+    fn typing_sending_and_clicking_follow_the_phones_mode() {
+        let window = || crate::agent::pc::Target { hwnd: 1, pid: 1, label: "Claude Code (windowsterminal)".into() };
+        let browse = Action::BrowserUse { target: window(), element: "Senden".into(), kind: None, index: 0, text: None, submit: true };
+        assert_eq!(tier(&browse, &[]), Tier::Approve);
+        let typing = Action::SendInput { target: window(), keys: Vec::new(), repeat: 1, text: Some("Verbessere die Model Texture".into()), submit: true };
+        assert_eq!(tier(&typing, &[]), Tier::Approve);
+        assert!(!always_asked(&typing));
+        let shell = Action::PowerShell { command: "Get-Date".into(), purpose: "Uhrzeit".into() };
+        assert_eq!(tier(&shell, &[]), Tier::Approve);
+        assert!(always_asked(&shell));
+    }
+
+    #[test]
+    fn mouse_keyboard_and_games_work_from_the_phone() {
+        use crate::control::{McTask, MouseAction, Point};
+        let point = || Point { x: 10, y: 10, radius: 20, what: "OK".into() };
+        let mouse = |action| Action::Mouse { action, point: point(), to: None, amount: 0 };
+        assert_eq!(tier(&mouse(MouseAction::Click), &[]), Tier::Approve);
+        assert_eq!(tier(&mouse(MouseAction::Move), &[]), Tier::Free);
+        assert_eq!(tier(&Action::Minecraft(McTask::Status), &[]), Tier::Free);
+        assert_eq!(tier(&Action::Minecraft(McTask::ChopTrees { radius: 32, max_trees: 5 }), &[]), Tier::Approve);
+        assert_eq!(tier(&Action::GameControl { steps: Vec::new(), view: true }, &[]), Tier::Free);
+        // Nobody is at the PC to click the marked spot.
+        let show = |wait| Action::ShowOnScreen { point: point(), label: "Hier".into(), step: None, wait, timeout: 30 };
+        assert_eq!(tier(&show(false), &[]), Tier::Free);
+        assert_eq!(tier(&show(true), &[]), Tier::Never);
     }
 
     #[test]

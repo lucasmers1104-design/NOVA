@@ -4,6 +4,7 @@
 // SECURITY: the approval key is stored with `requireAuthentication`, so Android only
 // hands it out after a fingerprint or face check: an approval can't be made without it.
 
+import { type ApprovalMode, APPROVAL_MODES } from "@nova/companion-protocol";
 import { type Identity } from "@nova/companion-protocol/client";
 import { b64, unb64 } from "@nova/companion-protocol/crypto";
 import { emptyState, type PhoneState } from "@nova/companion-protocol/state";
@@ -16,6 +17,8 @@ const DEVICE_SECRET = "nova.deviceSecret";
 const APPROVAL_KEY = "nova.approvalKey";
 /** How the phone reaches the PC for remote control, from the PC's last `remote.config`. */
 const REMOTE_KEY = "nova.remote";
+/** This phone's approval mode, from the PC's last `mode.config`. */
+const MODE_KEY = "nova.mode";
 
 export interface PairedPc {
   pcId: string;
@@ -118,8 +121,28 @@ export async function saveRemote(remote: SavedRemote | null): Promise<void> {
   }
 }
 
+/** Shown while the PC is off; the PC says it again on every connect. */
+export async function loadMode(): Promise<ApprovalMode | null> {
+  try {
+    const value = await SecureStore.getItemAsync(MODE_KEY);
+    return (APPROVAL_MODES as readonly (string | null)[]).includes(value) ? (value as ApprovalMode) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `null` removes it: a new pairing starts without the old PC's mode. */
+export async function saveMode(mode: ApprovalMode | null): Promise<void> {
+  try {
+    if (mode) await SecureStore.setItemAsync(MODE_KEY, mode);
+    else await SecureStore.deleteItemAsync(MODE_KEY);
+  } catch {
+    // The PC sends it again on the next connect.
+  }
+}
+
 export async function forgetPc(): Promise<void> {
-  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY, REMOTE_KEY].map((key) => SecureStore.deleteItemAsync(key)));
+  await Promise.all([PC_KEY, DEVICE_SECRET, APPROVAL_KEY, REMOTE_KEY, MODE_KEY].map((key) => SecureStore.deleteItemAsync(key)));
   await saveState({ ...emptyState, hiddenTasks: [] });
 }
 
@@ -150,7 +173,7 @@ export async function loadState(): Promise<SavedState> {
 export async function saveState(state: SavedState): Promise<void> {
   const { chat, tasks, outbox, hiddenTasks } = state;
   // Screenshots stay out of the file: they are large and only for the moment.
-  const light = chat.map((entry) => (entry.screenshot ? { ...entry, screenshot: null } : entry));
+  const light = chat.map((entry) => (entry.screenshot || entry.moreScreenshots?.length ? { ...entry, screenshot: null, moreScreenshots: [] } : entry));
   try {
     await stateFile().write(JSON.stringify({ chat: light, tasks, outbox, hiddenTasks }));
   } catch {

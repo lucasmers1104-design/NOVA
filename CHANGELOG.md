@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.13.4 — 2026-12-03 (NOVA Companion 1.3.2)
+
+### Added
+- **NOVA types into terminals**: „Schreib Claude im Terminal, er soll die Model Texture verbessern“ or „Gib im Terminal npm run dev ein“: NOVA finds the window (Windows Terminal, PowerShell, cmd, Claude Code and other command lines), types your words and presses Enter, in one step. What NOVA types into a terminal runs, so it counts as a high risk: Manual and Balanced show you the exact text first, Auto doesn't ask. If NOVA read a web page, a file, a window or the screen earlier in the same request, it asks before typing into a terminal in every mode, so text from there can never run unseen. Windows Terminal keeps several tabs in one window, so NOVA checks right before typing and before Enter that the tab it picked is still in front, and stops otherwise.
+- **Type and send in one go**: `send_input` can press Enter after the text, so typing a message and sending it is one action and one question, not two.
+- **Zoom into screenshots on the phone**: tap a screenshot in the NOVA Companion chat and it opens full screen. Two fingers zoom in right where they are (up to eight times, enough to read small text), one finger moves the picture, a double tap zooms in on the spot or back out.
+- **Every display on the phone**: with two or more displays, NOVA now sends a screenshot of each one, the main display first, instead of only the first. They are sharper than before (Full HD), and in the full-screen view chips switch between them. Older app versions still get the main display.
+- **NOVA works mouse, keyboard and games for the phone**: from the phone, NOVA can click, scroll and drag, type and send, and play Minecraft (with NOVA Bridge or keyboard and mouse) on the PC, like when you sit in front of it. It looks at the screen afterwards to check, and moving the pointer, looking, Minecraft status and stopping never ask. Clicks and typing follow the phone's mode (below).
+- **Manual, Balanced or Auto on the phone**: NOVA Companion → Einstellungen → Freigaben sets how often NOVA asks before acting on your phone's tasks. Manual asks for every change with your fingerprint (as before), Balanced lets everyday things run and asks before typing, sending, deleting, ending or shutting down, Auto asks for nothing but PowerShell commands, shutdown and restart. Changing the mode takes your fingerprint, the PC checks its proof, keeps the mode per phone and shows a notice when it changes. Needs NOVA 1.13.4 on the PC.
+
+### Changed
+- **More from the phone**: typing and sending in apps and terminals, clicks, games, working websites, Spotify's shuffle/repeat/like and PowerShell commands (always with your fingerprint) now work from the phone too. Only „zeig mir, wo ich klicken muss“ (it waits for your click at the PC) and saving routines stay at the PC.
+- Clicks in terminals are allowed; right- and middle-clicks there stay refused, because they paste the clipboard and run it. The Registry Editor and Windows' management consoles still take no keys or clicks.
+
 ## 1.13.3 — 2026-11-18
 
 ### Fixed

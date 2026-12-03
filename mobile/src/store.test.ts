@@ -50,6 +50,7 @@ const world = vi.hoisted(() => {
     snapshot: [] as PhoneMessage[],
     found: [] as string[],
     remote: null as unknown,
+    mode: null as string | null,
   };
 });
 
@@ -98,6 +99,10 @@ vi.mock("./storage", () => ({
   saveClockOffset: vi.fn(async () => {}),
   saveRemote: vi.fn(async (remote: unknown) => {
     world.remote = remote;
+  }),
+  loadMode: async () => world.mode,
+  saveMode: vi.fn(async (mode: string | null) => {
+    world.mode = mode;
   }),
   savePc: vi.fn(async (pc: PairedPc) => {
     world.pc = pc;
@@ -162,6 +167,7 @@ beforeEach(() => {
   world.snapshot = [];
   world.found = [];
   world.remote = null;
+  world.mode = null;
 });
 
 afterEach(() => {
@@ -568,5 +574,64 @@ describe("remote control", () => {
 
     latest().close();
     await expect(store.getState().sendPower({ type: "power.command", id: "p4", ts: Date.now(), action: "status" })).rejects.toThrow("nicht erreichbar");
+  });
+});
+
+describe("approval mode", () => {
+  const modeSet = () => latest().sent.find((message) => message.type === "mode.set");
+
+  it("keeps the mode the PC says, and forgets it with the pairing", async () => {
+    const store = await start();
+    expect(store.getState().mode).toBeNull();
+    latest().receive({ type: "mode.config", id: "c", ts: Date.now(), mode: "balanced", replyTo: null });
+    expect(store.getState().mode).toBe("balanced");
+    expect(world.mode).toBe("balanced");
+    await store.getState().forget();
+    expect(store.getState().mode).toBeNull();
+  });
+
+  it("loads the saved mode at start", async () => {
+    world.mode = "auto";
+    const store = await start();
+    expect(store.getState().mode).toBe("auto");
+  });
+
+  it("changes the mode with the fingerprint's proof and waits for the PC", async () => {
+    const store = await start();
+    const change = store.getState().setMode("auto");
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = modeSet();
+    expect(sent).toMatchObject({ type: "mode.set", mode: "auto" });
+    expect(sent && "proof" in sent && sent.proof).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    latest().receive({ type: "mode.config", id: "c", ts: Date.now(), mode: "auto", replyTo: sent!.id });
+    await expect(change).resolves.toBeUndefined();
+    expect(store.getState().mode).toBe("auto");
+  });
+
+  it("sends nothing without the fingerprint", async () => {
+    const store = await start();
+    world.approvalKey = { missing: "cancelled" };
+    await expect(store.getState().setMode("auto")).rejects.toThrow("Abgebrochen");
+    world.approvalKey = { missing: "lost" };
+    await expect(store.getState().setMode("auto")).rejects.toThrow("Kopple dein Handy neu");
+    expect(modeSet()).toBeUndefined();
+  });
+
+  it("says so when the PC refuses, doesn't answer, or isn't connected", async () => {
+    const store = await start();
+    const refused = store.getState().setMode("balanced");
+    await vi.advanceTimersByTimeAsync(0);
+    latest().receive({ type: "error", id: "e", ts: Date.now(), replyTo: modeSet()!.id, code: "badProof", message: "no" });
+    await expect(refused).rejects.toThrow("nicht prüfen");
+    expect(store.getState().mode).toBeNull();
+
+    latest().receive(status());
+    const silent = store.getState().setMode("auto");
+    const assertion = expect(silent).rejects.toThrow("nicht rechtzeitig");
+    await vi.advanceTimersByTimeAsync(8000);
+    await assertion;
+
+    latest().close();
+    await expect(store.getState().setMode("manual")).rejects.toThrow("nicht erreichbar");
   });
 });

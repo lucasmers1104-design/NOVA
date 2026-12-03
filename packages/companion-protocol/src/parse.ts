@@ -3,6 +3,7 @@
 
 import type {
   AgentState,
+  ApprovalMode,
   CallState,
   Handshake,
   Media,
@@ -21,7 +22,7 @@ import type {
   TaskSummary,
   Tier,
 } from "./messages";
-import { MAX_ICON_CHARS, MAX_PHOTO_CHARS, MAX_TASK_CHARS, PROTOCOL_VERSION } from "./messages";
+import { MAX_ICON_CHARS, MAX_MORE_SCREENSHOTS, MAX_PHOTO_CHARS, MAX_TASK_CHARS, PROTOCOL_VERSION } from "./messages";
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -168,6 +169,9 @@ export function parsePhoneMessage(value: unknown): Parsed<PhoneMessage> {
         const proof = o.proof === undefined ? undefined : key32(o, "proof");
         return { type, ...base(o), action, ...(proof ? { proof } : {}) };
       }
+      // SECURITY: a mode change without its biometric-bound proof is never accepted.
+      case "mode.set":
+        return { type, ...base(o), mode: oneOf(o, "mode", APPROVAL_MODES), proof: key32(o, "proof") };
       default:
         throw new Invalid("unknown message type");
     }
@@ -175,6 +179,7 @@ export function parsePhoneMessage(value: unknown): Parsed<PhoneMessage> {
 }
 
 const POWER_ACTIONS: readonly PowerAction[] = ["shutdown", "restart", "status", "abort"];
+export const APPROVAL_MODES: readonly ApprovalMode[] = ["manual", "balanced", "auto"];
 const MAC = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const MAILBOX = /^[0-9a-f]{8}$/;
@@ -284,8 +289,19 @@ export function parsePcMessage(value: unknown): Parsed<PcMessage> {
         };
       case "task.event":
         return { type, ...base(o), taskId: id(o, "taskId"), event: eventBody(o.event) };
-      case "task.result":
-        return { type, ...base(o), taskId: id(o, "taskId"), ok: bool(o, "ok"), text: str(o, "text", 50_000), screenshot: screenshot(o.screenshot), error: nullableStr(o, "error") };
+      case "task.result": {
+        const more = o.moreScreenshots === undefined ? [] : list(o.moreScreenshots, MAX_MORE_SCREENSHOTS, (each) => screenshot(each)!);
+        return {
+          type,
+          ...base(o),
+          taskId: id(o, "taskId"),
+          ok: bool(o, "ok"),
+          text: str(o, "text", 50_000),
+          screenshot: screenshot(o.screenshot),
+          error: nullableStr(o, "error"),
+          ...(more.length ? { moreScreenshots: more } : {}),
+        };
+      }
       case "approval.request":
         return { type, ...base(o), requestId: id(o, "requestId"), taskId: id(o, "taskId"), title: str(o, "title", 500), detail: nullableStr(o, "detail", 2000), risk: oneOf(o, "risk", RISKS), expiresAt: int(o, "expiresAt") };
       case "approval.closed":
@@ -324,6 +340,8 @@ export function parsePcMessage(value: unknown): Parsed<PcMessage> {
         if (mailbox !== null && !MAILBOX.test(mailbox)) throw new Invalid("mailbox is not valid");
         return { type, ...base(o), enabled: bool(o, "enabled"), relay: relayAddress(o, "relay"), mailbox, wake: wakeInfo(o.wake), needsProof: bool(o, "needsProof") };
       }
+      case "mode.config":
+        return { type, ...base(o), mode: oneOf(o, "mode", APPROVAL_MODES), replyTo: o.replyTo == null ? null : id(o, "replyTo") };
       default:
         throw new Invalid("unknown message type");
     }

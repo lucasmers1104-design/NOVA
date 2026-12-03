@@ -26,7 +26,9 @@ Die Werkzeuge wählt das Sprachmodell selbst anhand dessen, was du sagst. Es gib
 3. **Stopp mit Vorrang:** „Stopp“ im NOVA-Fenster, „NOVA, stopp“ oder Einstellungen → Steuerung → „Jetzt stoppen“ beenden auch ein Werkzeug, das gerade läuft. Zwischen zwei Schritten wird immer geprüft.
 4. **Begrenzt:** Mit dem Ende jedes Auftrags gehen Maus, Tastatur, Markierungen und Banner zurück. Spielaufträge haben ein Zeitlimit (Standard 10 Minuten) und höchstens 12 Schritte pro Aufruf; jeder Halte-Schritt dauert höchstens 10 s.
 5. **Bestätigung:** Klicks fragen vorher wie alle Änderungen (Manuell und Ausgewogen fragen, Auto nicht). Zeigen fragt nie, es verändert nichts. Spiele steuert NOVA erst, wenn du es in den Einstellungen erlaubt hast.
-6. **Nie:** in Terminals (ein Rechtsklick fügt dort ein und führt aus), in NOVA selbst, in Spielen mit Anti-Cheat (Fortnite, Valorant, CS2 …), vom Handy aus. NOVA klickt nicht auf Kaufen, Bezahlen, Senden, Löschen oder Installieren, wenn du nicht genau das wolltest.
+6. **Terminals (ab 1.13.4):** NOVA tippt in Terminals und Kommandozeilen (Windows Terminal, PowerShell, cmd, Claude Code …) und schickt mit Enter ab (`send_input` mit `submit`). Das gilt als hohes Risiko: Manuell und Ausgewogen fragen mit dem genauen Text, Auto nicht. Hat NOVA im selben Auftrag eine Webseite, eine Datei, ein Fenster oder den Bildschirm gelesen, fragt sie vor dem Tippen in ein Terminal in jedem Modus, auch vom Handy. Windows Terminal hat mehrere Tabs in einem Fenster: Direkt vor dem Tippen und vor Enter prüft NOVA, dass noch derselbe Tab vorne ist (Titel ohne Spinner wie Claude Codes „✳“), sonst hört sie auf. Rechts- und Mittelklick in Terminals bleiben gesperrt (sie fügen die Zwischenablage ein und führen sie aus).
+7. **Vom Handy (ab 1.13.4):** Klicken, Tippen und Spiele gehen auch für Aufträge vom Handy, nach dem Modus des Handys. Nur „Zeigen und auf deinen Klick warten“ braucht jemanden am PC.
+8. **Nie:** im Registrierungs-Editor und in Windows' Verwaltungskonsolen (`mmc`), in NOVA selbst, in Spielen mit Anti-Cheat (Fortnite, Valorant, CS2 …). NOVA klickt nicht auf Kaufen, Bezahlen, Senden, Löschen oder Installieren, wenn du nicht genau das wolltest.
 
 ## Minecraft
 
@@ -79,6 +81,7 @@ NOVA Bridge (eigener Fabric-Mod, tools/nova-minecraft-bridge)
 
 - Unit-Tests: Koordinaten-Umrechnung über mehrere Monitore, Overlay-Layout, Erkennen von Nutzereingaben, Minecraft-Einstellungen, Winkel und Zielen, Schritt-Grenzen.
 - Echt auf dem Entwicklungs-PC (`cargo test --lib real_input -- --ignored`): NOVAs eigene Tasten- und Mausereignisse werden als NOVAs erkannt; echte Tastendrücke stoppen NOVA.
+- Terminal (1.13.4, `cargo test --lib -- --ignored types_into_a_real_terminal`): NOVA tippt in ein eigenes Konsolenfenster (conhost, nie in ein offenes Windows Terminal), drückt Enter, der Befehl läuft und schließt das Fenster.
 - Nicht automatisch testbar, also von Hand prüfen: das Overlay-Fenster in der installierten App, ein echter Klick in einer App und Minecraft im Spiel.
 
 ## NOVA im Spiel (ab 1.13.2)

@@ -25,7 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::storage::{self, Database};
 use crypto::KeyPair;
 use policy::AllowedApp;
-use protocol::{PcMessage, Platform};
+use protocol::{ApprovalMode, PcMessage, Platform};
 
 type CommandResult<T> = Result<T, String>;
 
@@ -67,6 +67,9 @@ pub struct Config {
     pub keep_screenshots: bool,
     pub allowlist: Vec<AllowedApp>,
     pub pc_id: String,
+    /// Each phone's approval mode (1.13.4), set on the phone with its fingerprint. A phone
+    /// that isn't listed is on Manual.
+    pub modes: std::collections::BTreeMap<String, ApprovalMode>,
 }
 
 pub fn config<R: Runtime>(app: &AppHandle<R>) -> Config {
@@ -89,6 +92,22 @@ fn save_config<R: Runtime>(app: &AppHandle<R>, config: &Config) -> CommandResult
 
 pub fn allowlist<R: Runtime>(app: &AppHandle<R>) -> Vec<AllowedApp> {
     config(app).allowlist
+}
+
+/// How NOVA asks before it acts on this phone's tasks; Manual until the phone chose.
+pub fn phone_mode<R: Runtime>(app: &AppHandle<R>, device_id: &str) -> ApprovalMode {
+    config(app).modes.get(device_id).copied().unwrap_or_default()
+}
+
+/// SECURITY: only after `tasks::set_mode` checked the fingerprint's proof.
+fn save_phone_mode<R: Runtime>(app: &AppHandle<R>, device_id: &str, mode: ApprovalMode) -> CommandResult<()> {
+    let mut config = config(app);
+    if mode == ApprovalMode::Manual {
+        config.modes.remove(device_id);
+    } else {
+        config.modes.insert(device_id.to_string(), mode);
+    }
+    save_config(app, &config)
 }
 
 /// SECURITY: created once, then only read here; never sent anywhere but as its public half.
@@ -586,6 +605,7 @@ pub(crate) async fn companion_revoke<R: Runtime>(app: AppHandle<R>, device_id: S
             Ok(())
         })?;
         let _ = crate::credentials::delete(&format!("{DEVICE_TARGET}{device_id}"));
+        let _ = save_phone_mode(&app, &device_id, ApprovalMode::Manual);
         tasks::cancel_device(&app, &device_id);
         for conn in lock(&state(&app).conns).iter().filter(|c| c.device_id == device_id) {
             conn.revoked.store(true, Ordering::SeqCst);
@@ -721,6 +741,10 @@ pub(crate) fn device_for_session<R: Runtime>(app: &AppHandle<R>, device_id: &str
 
 pub(crate) fn device_approval_key(device_id: &str) -> Option<[u8; 32]> {
     approval_key(device_id)
+}
+
+pub(crate) fn set_phone_mode<R: Runtime>(app: &AppHandle<R>, device_id: &str, mode: ApprovalMode) -> CommandResult<()> {
+    save_phone_mode(app, device_id, mode)
 }
 
 /// The PC's long-term key pair, for remote control's sealed boxes (remote/mod.rs).

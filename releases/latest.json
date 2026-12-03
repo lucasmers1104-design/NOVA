@@ -1,11 +1,11 @@
 {
-  "version": "1.12.1",
-  "notes": "- Spam protection for Discord: through NOVA, each person can send one Discord message every 20 minutes and make one announcement in a call every 30 minutes. The relay enforces it; NOVA says how long is left instead of asking for an approval that would be refused, and the Discord tab shows when the next one is possible.\r\n- NOVA AI answers with Claude Haiku: the assistant and the NOVA AI page use Claude Haiku with your Anthropic key. Other models and providers need the developer key.\r\n- Developer key under Settings → Über NOVA: whoever has it can choose every model and provider and has no Discord cooldowns.\r",
-  "pub_date": "2026-11-15T18:47:36.929Z",
+  "version": "1.13.4",
+  "notes": "- NOVA types into terminals and apps and sends it: „Schreib Claude im Terminal, er soll die Model Texture verbessern“. In a terminal what NOVA types runs, so Manual and Balanced show the exact text first; after NOVA read a page, file or the screen it always asks.\n- From the phone (NOVA Companion 1.3.2): choose Manual, Balanced or Auto under Einstellungen → Freigaben (changed with your fingerprint); NOVA clicks, types and plays for the phone too; screenshots of every display, sharper, and zoomable full screen.\n- „Zeig mir, wo ich klicken muss“ marks the spot on screen, „Klick das für mich an“ lets NOVA use the mouse itself; your own mouse or keyboard stops it at once.\n- Minecraft: NOVA Bridge and Baritone fell trees, mine, walk, follow and craft; NOVA shows what it does in the game and F9/F10 answer its questions.\n- A real memory: preferences, ideas, decisions and to-dos, sorted by project, searchable and editable under Settings → Gedächtnis. NOVA learns how to pronounce names.\n- Remote PC control from the phone (shut down, restart, Wake-on-LAN), the Discord closing round, the Balanced approval mode and a PowerShell tool that always shows the command first.\n- Nova Island and the NOVA dot no longer vanish on a false fullscreen report.",
+  "pub_date": "2026-12-03T17:00:24.935Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNTJic1Z1TU1yN21naHBvYVd2QVd4S3FOa25xeEFObjQvWmYxSWdoWjliTU5vYzd0OVBvbHRZbGxBKzBzZmJYbzJ2WVBhdUVrcHYwMmxDWlM3MkpIdXAyMXVHMytEREFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NzY4NDU2CWZpbGU6Tk9WQV8xLjEyLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMTIuMQpKSU5qdkxETmQ4ZEZsQWdoUDdLZExqem9GVG5paFBCK1o5VDJmaDFBdFNIUjRERFNiZnBYODI4L3lpY3lGVWZrL1Y3ZzVzKzNKWlZIcktMNUdKeVJBdz09Cg==",
-      "url": "https://raw.githubusercontent.com/lucasmers1104-design/NOVA/main/releases/NOVA_1.12.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSNTJic1Z1TU1yN2w3eWc2cys4elN1UTZDWnhuVkhPMFNGUmgwWUlZV3Y3M0ZhNHBQNEVvU0NNQkhpYjhZT0ZMeEFJOXRGdHdIUkN3S1RZdWNlYVZnQzcwa3JwditlK1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzE3MjI0CWZpbGU6Tk9WQV8xLjEzLjRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMTMuNApHL3BlNXFQNE9ON0FQMEYvYzhIdWFSTHpEaFFIUm5LYzlVaUpTS3g5YUpOTExVdDlxU1lRZmpZY0htVTl2bzNQc2Z5QTBTcmRSZXJQMXIxWXVnVDZCdz09Cg==",
+      "url": "https://raw.githubusercontent.com/lucasmers1104-design/NOVA/main/releases/NOVA_1.13.4_x64-setup.exe"
     }
   }
 }

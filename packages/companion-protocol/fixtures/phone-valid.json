@@ -16,5 +16,7 @@
   { "type": "power.command", "id": "pw-1", "ts": 1762600000000, "action": "shutdown", "proof": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
   { "type": "power.command", "id": "pw-2", "ts": 1762600000000, "action": "status" },
   { "type": "power.command", "id": "pw-3", "ts": 1762600000000, "action": "abort" },
-  { "type": "power.command", "id": "pw-4", "ts": 1762600000000, "action": "restart" }
+  { "type": "power.command", "id": "pw-4", "ts": 1762600000000, "action": "restart" },
+  { "type": "mode.set", "id": "md-1", "ts": 1762600000000, "mode": "auto", "proof": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+  { "type": "mode.set", "id": "md-2", "ts": 1762600000000, "mode": "manual", "proof": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
 ]

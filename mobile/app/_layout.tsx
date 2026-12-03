@@ -42,6 +42,7 @@ export default function RootLayout() {
         <Stack.Screen name="remote" options={{ animation: "slide_from_right" }} />
         <Stack.Screen name="capture" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
         <Stack.Screen name="approval/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+        <Stack.Screen name="shot" options={{ presentation: "fullScreenModal", animation: "fade", contentStyle: { backgroundColor: "#000000" } }} />
       </Stack>
       <ToastHost />
     </GestureHandlerRootView>

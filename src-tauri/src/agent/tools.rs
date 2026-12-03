@@ -315,7 +315,7 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "send_input",
-            description: "Bring a window to the front and send it key combinations and/or text, as if the user typed. The user confirms first. Stops if another window comes to the front. Terminals and the Windows key are refused.",
+            description: "Bring a window to the front and send it key combinations and/or text, as if the user typed, also into terminals (Windows Terminal, PowerShell, cmd, Claude Code and other command lines). To type a message or command and send it, give text with submit: true (one step, Enter after the text). The user confirms unless their mode allows it; in a terminal what you type runs, so type exactly what the user asked for. Stops if another window comes to the front. The Windows key, the Registry Editor and Windows' management consoles are refused.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -323,6 +323,7 @@ pub fn definitions() -> Vec<ToolSpec> {
                     "keys": { "type": "array", "items": { "type": "string" }, "description": "Key combinations in order, e.g. ['ctrl+w'], ['ctrl+l'], ['alt+f4'], ['enter']." },
                     "repeat": { "type": "integer", "description": "How often to send the keys, e.g. the number of tabs to close. 1 if left out, at most 200." },
                     "text": string("Text to type after the keys."),
+                    "submit": { "type": "boolean", "description": "Press Enter after the text, to send a message or run a command. false if left out." },
                 },
                 "required": ["window"],
             }),
@@ -509,7 +510,7 @@ pub fn definitions() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "mouse",
-            description: "Use the mouse for the user, visibly, when they ask you to do it yourself (\"klick das an\"): click, double_click, right_click, middle_click, move, drag (to to_x/to_y or to_element) or scroll (amount notches, positive = up). The spot: x and y in pixels of your last look_at_screen picture, or element and window (exact for normal apps). The user confirms clicks unless their mode allows it; while NOVA works the mouse a banner shows it, and the user's own mouse movement or any key stops it. Not into terminals, NOVA itself or games with anti-cheat. Look at the screen afterwards to check what happened.",
+            description: "Use the mouse for the user, visibly, when they ask you to do it yourself (\"klick das an\"): click, double_click, right_click, middle_click, move, drag (to to_x/to_y or to_element) or scroll (amount notches, positive = up). The spot: x and y in pixels of your last look_at_screen picture, or element and window (exact for normal apps). The user confirms clicks unless their mode allows it; while NOVA works the mouse a banner shows it, and the user's own mouse movement or any key stops it. Not into NOVA itself or games with anti-cheat, and no right or middle click in terminals (that pastes and runs the clipboard). Look at the screen afterwards to check what happened.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -774,7 +775,7 @@ pub enum Action {
     ListWindows,
     Window { target: pc::Target, verb: pc::WindowVerb },
     ReadWindow(pc::Target),
-    SendInput { target: pc::Target, keys: Vec<pc::Combo>, repeat: u32, text: Option<String> },
+    SendInput { target: pc::Target, keys: Vec<pc::Combo>, repeat: u32, text: Option<String>, submit: bool },
     UseElement { target: pc::Target, element: String, kind: Option<String>, index: usize, text: Option<String> },
     SpotifyPlay { query: String, kind: spotify::Kind },
     SpotifyPlayFromLibrary(String),
@@ -1127,6 +1128,19 @@ fn parse_media_action(name: &str) -> Option<(MediaAction, &'static str)> {
 /// What "Ausgewogen" runs without asking: looking, reading, creating new things, notes and
 /// tasks, sleep. Never what sends something to others, deletes, moves, ends, types, clicks,
 /// changes settings, installs or shuts down (and nothing of high risk).
+/// Why NOVA doesn't type or click into the Registry Editor and Windows' management consoles.
+const NO_INPUT_HERE: &str = "NOVA AI doesn't type or click into the Registry Editor or Windows' management consoles, because that changes Windows itself.";
+
+/// Typing into a terminal or into File Explorer (whose address bar runs what is typed):
+/// what NOVA types there runs as a command (1.13.4).
+pub fn types_commands(action: &Action) -> bool {
+    match action {
+        Action::SendInput { target, text, .. } => pc::is_terminal(&target.label) || (text.is_some() && pc::is_explorer(&target.label)),
+        Action::UseElement { target, text: Some(_), .. } => pc::is_terminal(&target.label) || pc::is_explorer(&target.label),
+        _ => false,
+    }
+}
+
 pub fn fine_unasked(action: &Action, risk: Risk) -> bool {
     risk == Risk::Confirm
         && matches!(
@@ -1705,19 +1719,16 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
         "send_input" => {
             let target = pc::pick_window(&pc::windows(), str_arg(input, "window")?)?;
             if !pc::accepts_input(&target.label) {
-                return Err("NOVA AI doesn't type into terminals or system consoles, because that would run commands.".into());
+                return Err(NO_INPUT_HERE.into());
             }
             if pc::is_guarded_game(&target.label) {
                 return Err("NOVA AI doesn't send keys into this game: anti-cheat can treat that as cheating and ban the account. Change settings with change_game_settings once it's closed.".into());
             }
-            // Explorer's address bar runs what is typed into it.
-            if target.label.ends_with("(explorer)") && optional_str(input, "text").is_some() {
-                return Err("NOVA AI doesn't type into File Explorer, because its address bar runs commands. Use the file tools.".into());
-            }
             let raw: Vec<&str> = input["keys"].as_array().map(|keys| keys.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
             let keys = raw.iter().map(|k| pc::parse_combo(k)).collect::<Result<Vec<_>, _>>()?;
             let text = optional_str(input, "text").map(str::to_string);
-            if keys.is_empty() && text.is_none() {
+            let submit = input["submit"].as_bool().unwrap_or(false);
+            if keys.is_empty() && text.is_none() && !submit {
                 return Err("Give keys or text to send".into());
             }
             if text.as_ref().is_some_and(|t| t.chars().count() > pc::MAX_TEXT) {
@@ -1733,24 +1744,32 @@ pub fn prepare<R: Runtime>(app: &AppHandle<R>, name: &str, input: &Value) -> Res
             if let Some(text) = &text {
                 facts.push(format!("Types: “{text}”"));
             }
-            Ok(Prepared { title: format!("Use the keyboard in {}", target.label), detail: Some(facts.join(" · ")), action: Action::SendInput { target, keys, repeat, text }, risk: Risk::Confirm })
+            if submit {
+                facts.push("then presses Enter".into());
+            }
+            let title = if pc::is_terminal(&target.label) { format!("Type in the terminal {}", target.label) } else { format!("Use the keyboard in {}", target.label) };
+            let action = Action::SendInput { target, keys, repeat, text, submit };
+            let runs = types_commands(&action);
+            if runs {
+                facts.push("What is typed here runs as a command.".into());
+            }
+            Ok(Prepared { title, detail: Some(facts.join(" · ")), action, risk: if runs { Risk::High } else { Risk::Confirm } })
         }
         "use_element" => {
             let target = pc::pick_window(&pc::windows(), str_arg(input, "window")?)?;
             let element = str_arg(input, "element")?.to_string();
             let text = optional_str(input, "text").map(str::to_string);
             if text.is_some() && !pc::accepts_input(&target.label) {
-                return Err("NOVA AI doesn't type into terminals or system consoles, because that would run commands.".into());
+                return Err(NO_INPUT_HERE.into());
             }
             if text.as_ref().is_some_and(|t| t.chars().count() > pc::MAX_TEXT) {
                 return Err(format!("At most {} characters can be typed at once", pc::MAX_TEXT));
             }
-            Ok(Prepared {
-                title: format!("{} “{element}” in {}", if text.is_some() { "Fill" } else { "Press" }, target.label),
-                detail: text.as_ref().map(|t| format!("Types: “{t}”")),
-                action: Action::UseElement { target, element, kind: optional_str(input, "kind").map(str::to_string), index: input["index"].as_u64().unwrap_or(0) as usize, text },
-                risk: Risk::Confirm,
-            })
+            let title = format!("{} “{element}” in {}", if text.is_some() { "Fill" } else { "Press" }, target.label);
+            let detail = text.as_ref().map(|t| format!("Types: “{t}”"));
+            let action = Action::UseElement { target, element, kind: optional_str(input, "kind").map(str::to_string), index: input["index"].as_u64().unwrap_or(0) as usize, text };
+            let runs = types_commands(&action);
+            Ok(Prepared { title, detail: detail.map(|d| if runs { format!("{d} · What is typed here runs as a command.") } else { d }), action, risk: if runs { Risk::High } else { Risk::Confirm } })
         }
         "spotify_play" | "spotify_library" | "spotify_control" if crate::assistant::in_game(app) => {
             Err("Not during a fullscreen game: Spotify would come to the front and could cost the user the round. Pause, next, previous and volume still work with media_control.".into())
@@ -1911,12 +1930,12 @@ Runs with your rights (not as administrator), hidden, for at most a minute. Read
         "mouse" => {
             let action = crate::control::MouseAction::parse(str_arg(input, "action")?).ok_or("action: click, double_click, right_click, middle_click, move, drag or scroll")?;
             let point = crate::control::resolve(input, "x", "y")?;
-            let window = crate::control::may_click(&point)?;
+            let window = crate::control::may_click(&point, action)?;
             let to = if action == crate::control::MouseAction::Drag {
                 let mut target = input.clone();
                 target["element"] = input.get("to_element").cloned().unwrap_or(Value::Null);
                 let to = crate::control::resolve(&target, "to_x", "to_y")?;
-                crate::control::may_click(&to)?;
+                crate::control::may_click(&to, action)?;
                 Some(to)
             } else {
                 None
@@ -2697,9 +2716,15 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, action: &Action) -> Result<Outcom
                 ..Outcome::default()
             })
         }
-        Action::SendInput { target, keys, repeat, text } => {
-            let sent = pc::send_input(target, keys, *repeat, text.as_deref())?;
-            let said = format!("Sent {sent} key press(es){} to {}", if text.is_some() { " and the text" } else { "" }, target.label);
+        Action::SendInput { target, keys, repeat, text, submit } => {
+            let mut sent = 0;
+            if !keys.is_empty() || text.is_some() {
+                sent = pc::send_input(target, keys, *repeat, text.as_deref())?;
+            }
+            if *submit {
+                sent += pc::send_input(target, &[pc::parse_combo("enter")?], 1, None)?;
+            }
+            let said = format!("Sent {sent} key press(es){}{} to {}", if text.is_some() { " and the text" } else { "" }, if *submit { ", then Enter," } else { "" }, target.label);
             Ok(Outcome { for_model: format!("{said}. Check with read_window if it matters whether the app reacted."), summary: said, ..Outcome::default() })
         }
         Action::UseElement { target, element, kind, index, text } => {

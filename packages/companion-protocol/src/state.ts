@@ -22,6 +22,8 @@ export interface ChatEntry {
   activity: string | null;
   steps: Step[];
   screenshot: Screenshot | null;
+  /** The PC's other displays (1.13.4). */
+  moreScreenshots?: Screenshot[];
   error: string | null;
   schedule: Schedule;
 }
@@ -88,7 +90,7 @@ export function applyMessage(state: PhoneState, message: PcMessage): PhoneState 
             ? entry
             : entry.role === "user"
               ? { ...entry, state: done }
-              : { ...entry, state: done, text: message.text || entry.text, screenshot: message.screenshot, error: message.error, activity: null },
+              : { ...entry, state: done, text: message.text || entry.text, screenshot: message.screenshot, moreScreenshots: message.moreScreenshots ?? [], error: message.error, activity: null },
         ),
       };
     }
@@ -128,6 +130,8 @@ export function applyMessage(state: PhoneState, message: PcMessage): PhoneState 
     // Remote control (1.12.2): the phone's power screen handles both (mobile/src/power.ts).
     case "power.result":
     case "remote.config":
+    // The approval mode (1.13.4): the store keeps it (mobile/src/store.ts).
+    case "mode.config":
       return state;
   }
 }

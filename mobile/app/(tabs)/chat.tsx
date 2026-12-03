@@ -7,7 +7,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useDictation } from "../../src/dictation";
 import { haptic } from "../../src/haptics";
-import { appendDictation } from "../../src/logic";
+import { appendDictation, displayName, screenshotsOf } from "../../src/logic";
 import { powerIntent } from "../../src/remote-logic";
 import { useCompanion } from "../../src/store";
 import { radius, space, TAB_BAR_ROOM, themed, TOUCH, type, useTheme } from "../../src/theme";
@@ -46,6 +46,7 @@ const NovaReply = memo(function NovaReply({ entry, onRetry }: RowProps) {
   const styles = useStyles();
   const { colors } = useTheme();
   const working = WORKING.includes(entry.state);
+  const shots = screenshotsOf(entry);
   const status = entry.state === "running" ? (entry.activity ?? STATE_TEXT.running) : STATE_TEXT[entry.state];
   return (
     <View style={styles.novaRow}>
@@ -69,15 +70,19 @@ const NovaReply = memo(function NovaReply({ entry, onRetry }: RowProps) {
           </View>
         )}
         {entry.text ? <Text>{entry.text}</Text> : null}
-        {entry.screenshot && (
-          <Image
-            accessibilityLabel="Screenshot von deinem PC"
-            source={{ uri: `data:${entry.screenshot.mime};base64,${entry.screenshot.data}` }}
-            style={[styles.shot, { aspectRatio: entry.screenshot.width / entry.screenshot.height }]}
-            contentFit="contain"
-            transition={160}
-          />
-        )}
+        {shots.map((shot, i) => (
+          <Pressable
+            key={i}
+            accessibilityRole="imagebutton"
+            accessibilityLabel={`Screenshot: ${displayName(i, shots.length)}`}
+            accessibilityHint="Öffnet ihn groß zum Zoomen"
+            onPress={() => router.push({ pathname: "/shot", params: { task: entry.taskId, index: String(i) } })}
+            style={styles.shotButton}
+          >
+            {shots.length > 1 && <Text variant="caption">{displayName(i, shots.length)}</Text>}
+            <Image source={{ uri: `data:${shot.mime};base64,${shot.data}` }} style={[styles.shot, { aspectRatio: shot.width / shot.height }]} contentFit="contain" transition={160} />
+          </Pressable>
+        ))}
         {entry.error ? (
           <Text variant="footnote" tone="danger">
             {entry.error}
@@ -259,7 +264,7 @@ export default function ChatScreen() {
           </View>
           {screenshot && (
             <Text variant="footnote" style={styles.hint}>
-              NOVA schickt einen Screenshot mit der Antwort.
+              NOVA schickt mit der Antwort einen Screenshot von jedem Bildschirm. Antippen zum Vergrößern.
             </Text>
           )}
         </View>
@@ -285,6 +290,7 @@ const useStyles = themed(({ colors }) => ({
   stepIcon: { width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   stepText: { flex: 1 },
   shot: { width: "100%", borderRadius: radius.md, backgroundColor: "#000000" },
+  shotButton: { gap: space.xs },
   composer: { paddingHorizontal: 14, paddingTop: space.sm, gap: 6 },
   hint: { paddingHorizontal: space.sm },
   field: { flexDirection: "row", alignItems: "flex-end", gap: 4, padding: 7, paddingLeft: 9, borderRadius: 32, backgroundColor: colors.barSolid, borderWidth: 1, borderColor: colors.border, borderTopColor: colors.borderTop, overflow: "hidden" },

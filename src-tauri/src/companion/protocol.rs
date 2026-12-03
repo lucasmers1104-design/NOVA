@@ -11,6 +11,10 @@ pub const VERSION: u32 = 1;
 pub const MAX_TASK_CHARS: usize = 4000;
 /// Everything the phone sends.
 pub const MAX_SMALL_FRAME_BYTES: usize = 64 * 1024;
+/// Largest screenshot the phone accepts (base64 characters), as in parse.ts.
+pub const MAX_SCREENSHOT_CHARS: usize = 6_000_000;
+/// The other displays a task result carries at most, as in parse.ts.
+pub const MAX_MORE_SCREENSHOTS: usize = 3;
 
 fn is_id(value: &str) -> bool {
     (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -178,6 +182,33 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<String>,
     },
+    /// The phone's approval mode (1.13.4). Only over the local connection, always with the
+    /// fingerprint's proof (tasks.rs).
+    #[serde(rename = "mode.set")]
+    ModeSet { id: String, ts: u64, mode: ApprovalMode, proof: String },
+}
+
+/// How NOVA asks before it acts on this phone's tasks (1.13.4), like the PC's own modes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalMode {
+    /// Every change is approved with the fingerprint (as before 1.13.4).
+    #[default]
+    Manual,
+    /// Everyday things run unasked; what sends, deletes, ends, types or shuts down is asked.
+    Balanced,
+    /// Nothing is asked but PowerShell, shutdown and restart.
+    Auto,
+}
+
+impl ApprovalMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalMode::Manual => "manual",
+            ApprovalMode::Balanced => "balanced",
+            ApprovalMode::Auto => "auto",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +311,8 @@ impl PhoneMessage {
                 check(photo.as_deref().is_none_or(|p| p.len() <= MAX_PHOTO_CHARS && is_base64(p)), "invalid photo")?;
             }
             PhoneMessage::PowerCommand { proof, .. } => check(proof.as_deref().is_none_or(is_key32), "invalid proof")?,
+            // SECURITY: a mode change without its biometric-bound proof is never accepted.
+            PhoneMessage::ModeSet { proof, .. } => check(is_key32(proof), "mode change without proof")?,
         }
         Ok(message)
     }
@@ -295,7 +328,8 @@ impl PhoneMessage {
             | PhoneMessage::TasksList { id, .. }
             | PhoneMessage::PhoneNotification { id, .. }
             | PhoneMessage::PhoneCall { id, .. }
-            | PhoneMessage::PowerCommand { id, .. } => id,
+            | PhoneMessage::PowerCommand { id, .. }
+            | PhoneMessage::ModeSet { id, .. } => id,
         }
     }
 }
@@ -467,7 +501,19 @@ pub enum PcMessage {
     #[serde(rename = "task.event", rename_all = "camelCase")]
     TaskEvent { id: String, ts: u64, task_id: String, event: TaskEventBody },
     #[serde(rename = "task.result", rename_all = "camelCase")]
-    TaskResult { id: String, ts: u64, task_id: String, ok: bool, text: String, screenshot: Option<Screenshot>, error: Option<String> },
+    TaskResult {
+        id: String,
+        ts: u64,
+        task_id: String,
+        ok: bool,
+        text: String,
+        /// The main display (older apps show only this one).
+        screenshot: Option<Screenshot>,
+        error: Option<String>,
+        /// The other displays, in order (1.13.4).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more_screenshots: Vec<Screenshot>,
+    },
     #[serde(rename = "approval.request", rename_all = "camelCase")]
     ApprovalRequest { id: String, ts: u64, request_id: String, task_id: String, title: String, detail: Option<String>, risk: Risk, expires_at: u64 },
     #[serde(rename = "approval.closed", rename_all = "camelCase")]
@@ -498,6 +544,16 @@ pub enum PcMessage {
         #[serde(deserialize_with = "Option::deserialize")]
         wake: Option<WakeInfo>,
         needs_proof: bool,
+    },
+    /// This phone's approval mode as the PC keeps it: after every connect and after `mode.set`.
+    #[serde(rename = "mode.config", rename_all = "camelCase")]
+    ModeConfig {
+        id: String,
+        ts: u64,
+        mode: ApprovalMode,
+        // Required, though it may be null.
+        #[serde(deserialize_with = "Option::deserialize")]
+        reply_to: Option<String>,
     },
 }
 

@@ -36,6 +36,21 @@ describe("companion protocol fixtures", () => {
   });
 });
 
+describe("screenshots of several displays", () => {
+  const shot = { mime: "image/png", width: 1, height: 1, data: "AA==" };
+  const result = (more: unknown) => ({ type: "task.result", id: "r", ts: 1, taskId: "t-1", ok: true, text: "", screenshot: shot, error: null, moreScreenshots: more });
+
+  it("takes up to three more displays and leaves an empty list out", () => {
+    expect(parsePcMessage(result([shot, shot, shot]))).toMatchObject({ ok: true, value: { moreScreenshots: [shot, shot, shot] } });
+    const none = parsePcMessage(result([]));
+    expect(none.ok && "moreScreenshots" in none.value).toBe(false);
+  });
+
+  it("refuses more than three", () => {
+    expect(parsePcMessage(result([shot, shot, shot, shot])).ok).toBe(false);
+  });
+});
+
 describe("pairing", () => {
   const key = "A".repeat(43);
 

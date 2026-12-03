@@ -62,7 +62,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
         </View>
         <Card style={styles.points}>
           <Point icon="bolt" tint="violet" title="Aufträge schicken" text="Jetzt, später oder sobald dein PC an ist. NOVA antwortet im Chat, mit Screenshot, wenn du willst." />
-          <Point icon="fingerprint" tint="green" title="Mit Fingerabdruck freigeben" text="Will NOVA etwas auf deinem PC ändern, fragt es hier. Ohne dich passiert nichts." />
+          <Point icon="fingerprint" tint="green" title="Mit Fingerabdruck freigeben" text="Will NOVA etwas auf deinem PC ändern, fragt es hier. Wie oft, stellst du unter Einstellungen → Freigaben ein." />
           <Point icon="island" tint="cyan" title="Nova Island" text="Benachrichtigungen und Anrufe erscheinen oben auf deinem PC-Bildschirm, wenn du das einschaltest." />
           <Point icon="lock" tint="slate" title="Bleibt bei dir" text="Alles läuft Ende-zu-Ende verschlüsselt in deinem Heimnetz. Kein Konto, kein Server, keine Auswertung." />
         </Card>

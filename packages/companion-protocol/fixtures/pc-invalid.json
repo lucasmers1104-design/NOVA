@@ -9,5 +9,8 @@
   { "type": "call.action", "id": "p-17", "ts": 1, "callId": "c", "action": "answer" },
   { "type": "power.result", "id": "p-21", "ts": 1, "replyTo": "pw-1", "action": "shutdown", "ok": true, "state": "exploding", "message": "", "uptime": 0, "graceSeconds": 0, "pcName": "PC" },
   { "type": "power.result", "id": "p-22", "ts": 1, "action": "status", "ok": true, "state": "online", "message": "", "uptime": 0, "graceSeconds": 0, "pcName": "PC" },
-  { "type": "remote.config", "id": "p-23", "ts": 1, "enabled": true, "relay": null, "mailbox": null, "wake": null }
+  { "type": "remote.config", "id": "p-23", "ts": 1, "enabled": true, "relay": null, "mailbox": null, "wake": null },
+  { "type": "mode.config", "id": "p-24", "ts": 1, "mode": "turbo", "replyTo": null },
+  { "type": "mode.config", "id": "p-25", "ts": 1, "replyTo": null },
+  { "type": "task.result", "id": "p-26", "ts": 1, "taskId": "t-1", "ok": true, "text": "", "screenshot": null, "error": null, "moreScreenshots": [null] }
 ]

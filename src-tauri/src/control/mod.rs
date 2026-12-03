@@ -278,9 +278,10 @@ pub fn resolve(input: &Value, x_key: &str, y_key: &str) -> Result<Point, String>
     Ok(Point { x: sx, y: sy, radius, what: format!("({x:.0}, {y:.0}) in the last screenshot") })
 }
 
-/// The window under a point may take NOVA's clicks: not a terminal (a right-click pastes
-/// and runs there), not a game with anti-cheat, not NOVA itself.
-pub fn may_click(point: &Point) -> Result<String, String> {
+/// The window under a point may take NOVA's clicks: not the Registry Editor or Windows'
+/// management consoles, not a game with anti-cheat, not NOVA itself. Terminals since 1.13.4,
+/// but no right or middle click there: that pastes the clipboard and runs it, unseen.
+pub fn may_click(point: &Point, action: MouseAction) -> Result<String, String> {
     let Some((hwnd, pid)) = input::window_at(point.x, point.y) else { return Ok("the screen".into()) };
     if pid == std::process::id() {
         return Err("That spot is NOVA's own window. NOVA doesn't click itself; the user does that.".into());
@@ -289,7 +290,10 @@ pub fn may_click(point: &Point) -> Result<String, String> {
     let Some(info) = windows.iter().find(|w| w.hwnd == hwnd) else { return Ok("the desktop".into()) };
     let label = format!("{} ({})", info.title, info.process);
     if !pc::accepts_input(&label) {
-        return Err(format!("NOVA doesn't click into {label}: clicks in a terminal can run commands."));
+        return Err(format!("NOVA doesn't click into {label}: that changes Windows itself."));
+    }
+    if pc::is_terminal(&label) && matches!(action, MouseAction::RightClick | MouseAction::MiddleClick) {
+        return Err(format!("NOVA doesn't right- or middle-click into {label}: in a terminal that pastes the clipboard and runs it. Type the command with send_input instead."));
     }
     if pc::is_guarded_game(&label) {
         return Err(format!("NOVA doesn't use the mouse in {label}: anti-cheat can treat that as cheating and ban the account."));
@@ -404,9 +408,9 @@ impl MouseAction {
 
 /// Clicks, drags or scrolls for the user, visibly.
 pub fn mouse<R: Runtime>(app: &AppHandle<R>, action: MouseAction, point: &Point, to: Option<&Point>, amount: i32) -> Result<Done, String> {
-    may_click(point)?;
+    may_click(point, action)?;
     if let Some(to) = to {
-        may_click(to)?;
+        may_click(to, action)?;
     }
     take_over(app);
     overlay::show_mark(app, Mark { x: point.x, y: point.y, radius: point.radius, label: None, step: None, kind: MarkKind::Click, anchor: None }, false);

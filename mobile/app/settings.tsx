@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION } from "@nova/companion-protocol";
+import { type ApprovalMode, PROTOCOL_VERSION } from "@nova/companion-protocol";
 import { router } from "expo-router";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, View } from "react-native";
@@ -10,16 +10,103 @@ import { updateOffered } from "../src/logic";
 import { remoteNotice } from "../src/remote-logic";
 import { usePermissions } from "../src/permissions";
 import { useCompanion } from "../src/store";
-import { radius, space, themed, useTheme } from "../src/theme";
+import { radius, space, themed, type TintName, useTheme } from "../src/theme";
 import { toast } from "../src/toast";
 import { installedVersion, REPOSITORY, useUpdates } from "../src/updates";
-import { Avatar, Badge, Button, Card, goBack, IconButton, IconTile, linkText, ListGroup, ListRow, Screen, ScreenHeader, SectionHeader, type Segment, SegmentedControl, Sheet, Switch, Text, TextField, useLinkColor } from "../src/ui";
+import { Avatar, Badge, Button, Card, goBack, IconButton, type IconName, IconTile, linkText, ListGroup, ListRow, Screen, ScreenHeader, SectionHeader, type Segment, SegmentedControl, Sheet, Switch, Text, TextField, useLinkColor } from "../src/ui";
 
 const APPEARANCE: readonly Segment<Appearance>[] = [
   { value: "system", label: "System" },
   { value: "dark", label: "Dunkel" },
   { value: "light", label: "Hell" },
 ];
+
+const MODES: readonly { value: ApprovalMode; title: string; subtitle: string; icon: IconName; tint: TintName }[] = [
+  { value: "manual", title: "Manuell", subtitle: "Jede Änderung am PC bestätigst du hier mit dem Fingerabdruck.", icon: "shield", tint: "green" },
+  {
+    value: "balanced",
+    title: "Ausgewogen",
+    subtitle: "Ansehen, Lesen und Anlegen laufen von selbst. Bevor NOVA tippt, etwas abschickt, löscht, beendet oder herunterfährt, fragt sie.",
+    icon: "fingerprint",
+    tint: "amber",
+  },
+  {
+    value: "auto",
+    title: "Auto",
+    subtitle: "NOVA schreibt und schickt ab, in Apps und Terminals, und ändert ohne Nachfrage. Nur PowerShell-Befehle, Herunterfahren und Neustarten fragt sie weiter.",
+    icon: "bolt",
+    tint: "red",
+  },
+];
+
+const MODE_NAMES: Record<ApprovalMode, string> = { manual: "Manuell", balanced: "Ausgewogen", auto: "Auto" };
+
+/** How NOVA asks before it acts on this phone's tasks. The PC keeps it; a change needs the fingerprint. */
+function ApprovalModes() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const mode = useCompanion((s) => s.mode);
+  const link = useCompanion((s) => s.link);
+  const setMode = useCompanion((s) => s.setMode);
+  const [changing, setChanging] = useState<ApprovalMode | null>(null);
+  const online = link === "online";
+
+  const choose = async (next: ApprovalMode) => {
+    setChanging(next);
+    try {
+      await setMode(next);
+      haptic("success");
+      toast(`Freigaben: ${MODE_NAMES[next]}`, { tone: "success" });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Das hat nicht geklappt.", { tone: "warning", durationMs: 6000 });
+    } finally {
+      setChanging(null);
+    }
+  };
+
+  const hint = !online
+    ? "Ändern geht, solange dein PC verbunden ist."
+    : mode === null
+      ? "Dafür braucht dein PC NOVA 1.13.4 oder neuer. Bis dahin fragt NOVA vor jeder Änderung."
+      : null;
+
+  return (
+    <>
+      <ListGroup>
+        {MODES.map((option, i) => {
+          const active = mode === option.value || (mode === null && option.value === "manual");
+          return (
+            <ListRow
+              key={option.value}
+              icon={option.icon}
+              tint={option.tint}
+              title={option.title}
+              subtitle={option.subtitle}
+              right={
+                changing === option.value ? (
+                  <Badge label="Bestätigen …" tint="amber" />
+                ) : active ? (
+                  <Badge label="Aktiv" tint="green" />
+                ) : undefined
+              }
+              onPress={active || !online || mode === null ? undefined : () => void choose(option.value)}
+              disabled={changing !== null}
+              last={i === MODES.length - 1}
+            />
+          );
+        })}
+      </ListGroup>
+      {hint ? <Text variant="footnote">{hint}</Text> : null}
+      {mode === "auto" && (
+        <View style={[styles.warn, { backgroundColor: colors.tints.amber.bg }]}>
+          <Text variant="footnote">
+            Wer dein entsperrtes Handy hat, kann NOVA damit am PC handeln lassen. Hat NOVA im selben Auftrag eine Webseite, eine Datei, ein Fenster oder den Bildschirm gelesen, fragt sie vor dem Tippen in ein Terminal trotzdem.
+          </Text>
+        </View>
+      )}
+    </>
+  );
+}
 
 function megabytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
@@ -237,6 +324,9 @@ export default function SettingsScreen() {
                   last
                 />
               </ListGroup>
+
+              <SectionHeader title="Freigaben" />
+              <ApprovalModes />
             </>
           )}
 

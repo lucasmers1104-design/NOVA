@@ -165,7 +165,22 @@ export interface PowerCommand extends Base {
   proof?: string;
 }
 
-export type PhoneMessage = TaskCreate | TaskCancel | ApprovalAnswer | StatusGet | NoticesGet | NoticesAck | TasksList | PhoneNotification | PhoneCall | PowerCommand;
+/**
+ * How NOVA asks before it acts on a task from this phone (1.13.4), like the PC's own modes:
+ * "manual" asks for every change, "balanced" only for what sends, deletes, ends, types or
+ * shuts down, "auto" asks for nothing but PowerShell, shutdown and restart.
+ */
+export type ApprovalMode = "manual" | "balanced" | "auto";
+
+/** Sets this phone's mode on the PC. The PC answers with `mode.config`. */
+export interface ModeSet extends Base {
+  type: "mode.set";
+  mode: ApprovalMode;
+  /** base64url HMAC-SHA256(approvalKey, `${id}|mode|${mode}|${ts}`): always, the fingerprint confirms the change. */
+  proof: string;
+}
+
+export type PhoneMessage = TaskCreate | TaskCancel | ApprovalAnswer | StatusGet | NoticesGet | NoticesAck | TasksList | PhoneNotification | PhoneCall | PowerCommand | ModeSet;
 
 /** Largest picture a phone may attach to a notification or call (base64 characters). */
 export const MAX_ICON_CHARS = 16_000;
@@ -213,9 +228,15 @@ export interface TaskResult extends Base {
   taskId: string;
   ok: boolean;
   text: string;
+  /** The main display. */
   screenshot: Screenshot | null;
   error: string | null;
+  /** The other displays, in order (1.13.4); left out when there are none. */
+  moreScreenshots?: Screenshot[];
 }
+
+/** The other displays a task result carries at most. */
+export const MAX_MORE_SCREENSHOTS = 3;
 
 export interface ApprovalRequest extends Base {
   type: "approval.request";
@@ -320,4 +341,12 @@ export interface RemoteConfig extends Base {
   needsProof: boolean;
 }
 
-export type PcMessage = Status | TaskEvent | TaskResult | ApprovalRequest | ApprovalClosed | Notices | Tasks | ErrorMessage | DeviceRevoked | CallAction | PowerResult | RemoteConfig;
+/** This phone's approval mode as the PC keeps it; sent after every connect and after `mode.set`. */
+export interface ModeConfig extends Base {
+  type: "mode.config";
+  mode: ApprovalMode;
+  /** The `mode.set` this answers, or null when the PC sends it by itself. */
+  replyTo: string | null;
+}
+
+export type PcMessage = Status | TaskEvent | TaskResult | ApprovalRequest | ApprovalClosed | Notices | Tasks | ErrorMessage | DeviceRevoked | CallAction | PowerResult | RemoteConfig | ModeConfig;

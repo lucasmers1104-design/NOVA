@@ -18,5 +18,8 @@
   { "type": "power.result", "id": "p-17", "ts": 1762600000000, "replyTo": "pw-1", "action": "shutdown", "ok": true, "state": "stopping", "message": "Dein PC fährt in 30 Sekunden herunter.", "uptime": 5400, "graceSeconds": 30, "pcName": "GAMING-PC" },
   { "type": "power.result", "id": "p-18", "ts": 1762600000000, "replyTo": "pw-2", "action": "status", "ok": true, "state": "online", "message": "Dein PC ist an.", "uptime": 60, "graceSeconds": 0, "pcName": "GAMING-PC" },
   { "type": "remote.config", "id": "p-19", "ts": 1762600000000, "enabled": true, "relay": "https://nova.example.com", "mailbox": "0123abcd", "wake": { "mac": "AA:BB:CC:DD:EE:FF", "broadcast": ["192.168.178.255"] }, "needsProof": true },
-  { "type": "remote.config", "id": "p-20", "ts": 1762600000000, "enabled": false, "relay": null, "mailbox": null, "wake": null, "needsProof": false }
+  { "type": "remote.config", "id": "p-20", "ts": 1762600000000, "enabled": false, "relay": null, "mailbox": null, "wake": null, "needsProof": false },
+  { "type": "mode.config", "id": "p-21", "ts": 1762600000000, "mode": "balanced", "replyTo": "md-1" },
+  { "type": "mode.config", "id": "p-22", "ts": 1762600000000, "mode": "manual", "replyTo": null },
+  { "type": "task.result", "id": "p-23", "ts": 1762600000000, "taskId": "t-1", "ok": true, "text": "Beide Bildschirme.", "screenshot": { "mime": "image/png", "width": 2, "height": 1, "data": "iVBORw0KGgo=" }, "error": null, "moreScreenshots": [{ "mime": "image/png", "width": 1, "height": 2, "data": "iVBORw0KGgo=" }] }
 ]

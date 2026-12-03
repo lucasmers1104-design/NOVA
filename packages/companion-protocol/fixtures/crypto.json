@@ -18,6 +18,11 @@
     "action": "shutdown",
     "ts": 1762600000000
   },
+  "modeChange": {
+    "id": "m-1",
+    "mode": "auto",
+    "ts": 1762600000000
+  },
   "remoteNonce": "CQkJCQkJCQkJCQkJ",
   "expected": {
     "devicePub": "pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk",
@@ -37,6 +42,7 @@
     "remoteTokenSha256": "56d248e4c7d50dc3ecd3fb782803affd3bb596236f167cd8a171dc626de7c14a",
     "remoteBoxUp": "CQkJCQkJCQkJCQkJDGa7rU5QMIHzjWesmKOAsi2doSKKhrbSMqpLuVcAWtIOhePSDtanu2lbawWiL4HVTtZw4MpRRg",
     "remoteBoxDown": "CQkJCQkJCQkJCQkJxtk26Lcwhg2iQMBCdF-qArGzbPGIqLm2RE1585iGDmH6Uts2hEYCXLYke6YnmI4xOc7dB_JzSw",
-    "powerProof": "P5dVk8vDsPzYn-n5Ydq7nPqeRTgaPoyQLjzpoSTJGjc"
+    "powerProof": "P5dVk8vDsPzYn-n5Ydq7nPqeRTgaPoyQLjzpoSTJGjc",
+    "modeProof": "u5uGVFfPjHtw2TAlbRNuSUstjFclC4YD1l-ZpZ2UwE8"
   }
 }

@@ -126,6 +126,15 @@ pub fn verify_approval(approval_key: &[u8; 32], request_id: &str, expires_at: u6
     mac.verify_slice(&proof).is_ok()
 }
 
+/// SECURITY: checks that the biometric-locked approval key on the phone chose exactly this
+/// approval mode in exactly this message (`mode.set`, 1.13.4). Constant-time comparison.
+pub fn verify_mode(approval_key: &[u8; 32], id: &str, mode: &str, ts: u64, proof: &str) -> bool {
+    let Some(proof) = unb64(proof) else { return false };
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(approval_key).expect("HMAC takes any key length");
+    mac.update(format!("{id}|mode|{mode}|{ts}").as_bytes());
+    mac.verify_slice(&proof).is_ok()
+}
+
 /// One encrypted connection. Frames are an 8-byte big-endian counter followed by the
 /// AES-GCM ciphertext; each side's counter starts at 0 and must arrive in order.
 pub struct SecureChannel {
@@ -258,6 +267,21 @@ mod tests {
         assert!(!verify_approval(&approval, "r-1", expires + 1, &proof));
         assert!(!verify_approval(&[0u8; 32], "r-1", expires, &proof));
         assert!(!verify_approval(&approval, "r-1", expires, "not base64!"));
+    }
+
+    #[test]
+    fn checks_the_mode_proof_like_the_phone_makes_it() {
+        let f = fixture();
+        let approval = super::tests::key(&f, "approvalKey");
+        let change = &f["modeChange"];
+        let (id, mode, ts) = (change["id"].as_str().unwrap(), change["mode"].as_str().unwrap(), change["ts"].as_u64().unwrap());
+        let proof = expected(&f, "modeProof");
+        assert!(verify_mode(&approval, id, mode, ts, &proof));
+        assert!(!verify_mode(&approval, id, "manual", ts, &proof));
+        assert!(!verify_mode(&approval, id, mode, ts + 1, &proof));
+        assert!(!verify_mode(&approval, "m-2", mode, ts, &proof));
+        assert!(!verify_mode(&[0u8; 32], id, mode, ts, &proof));
+        assert!(!verify_mode(&approval, id, mode, ts, "not base64!"));
     }
 
     #[test]

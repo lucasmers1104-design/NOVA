@@ -193,6 +193,25 @@ fn pair_connect_approve_replay_and_revoke() {
     send(&mut ws, &mut channel, json!({ "type": "approval.answer", "id": "a4", "ts": 1, "requestId": "not-mine", "approved": false }));
     assert_eq!(read_until(&mut ws, &mut channel, "error")["code"], "unknownRequest");
 
+    // The approval mode changes only with the fingerprint key's proof for exactly that mode.
+    assert_eq!(phone_mode(&handle, &phone.id), protocol::ApprovalMode::Manual);
+    send(&mut ws, &mut channel, json!({ "type": "mode.set", "id": "m1", "ts": 5, "mode": "auto", "proof": crypto::b64(&[0u8; 32]) }));
+    assert_eq!(read_until(&mut ws, &mut channel, "error")["code"], "badProof");
+    let mode_proof = |id: &str, mode: &str, ts: u64| {
+        use hmac::Mac;
+        let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(&phone.approval).unwrap();
+        mac.update(format!("{id}|mode|{mode}|{ts}").as_bytes());
+        crypto::b64(&mac.finalize().into_bytes())
+    };
+    // A proof for another mode doesn't count.
+    send(&mut ws, &mut channel, json!({ "type": "mode.set", "id": "m2", "ts": 5, "mode": "auto", "proof": mode_proof("m2", "manual", 5) }));
+    assert_eq!(read_until(&mut ws, &mut channel, "error")["code"], "badProof");
+    assert_eq!(phone_mode(&handle, &phone.id), protocol::ApprovalMode::Manual);
+    send(&mut ws, &mut channel, json!({ "type": "mode.set", "id": "m3", "ts": 5, "mode": "auto", "proof": mode_proof("m3", "auto", 5) }));
+    let config = read_until(&mut ws, &mut channel, "mode.config");
+    assert_eq!((config["mode"].as_str(), config["replyTo"].as_str()), (Some("auto"), Some("m3")));
+    assert_eq!(phone_mode(&handle, &phone.id), protocol::ApprovalMode::Auto);
+
     // A replayed frame ends the connection.
     let frame = send(&mut ws, &mut channel, json!({ "type": "status.get", "id": "s2", "ts": 1 }));
     read_until(&mut ws, &mut channel, "status");
@@ -207,6 +226,7 @@ fn pair_connect_approve_replay_and_revoke() {
     read_until(&mut ws, &mut channel, "device.revoked");
     assert!(devices(&handle).is_empty());
     assert!(device_approval_key(&phone.id).is_none(), "approval key left behind");
+    assert_eq!(phone_mode(&handle, &phone.id), protocol::ApprovalMode::Manual, "mode left behind");
     let mut ws = connect(port);
     let eph = KeyPair::generate();
     ws.send(Message::text(json!({ "type": "hello", "v": 1, "deviceId": phone.id, "ephPub": crypto::b64(&eph.public), "nonce": crypto::b64(&crypto::random::<16>()) }).to_string())).unwrap();

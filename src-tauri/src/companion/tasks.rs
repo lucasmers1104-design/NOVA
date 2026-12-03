@@ -13,7 +13,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::{oneshot, Notify};
 
-use super::protocol::{self, ErrorCode, NoticeKind, Outcome, PcMessage, PhoneMessage, Schedule, TaskEventBody, TaskState, Tier};
+use super::protocol::{self, ApprovalMode, ErrorCode, NoticeKind, Outcome, PcMessage, PhoneMessage, Schedule, TaskEventBody, TaskState, Tier};
 use super::queue::{self, Due};
 use crate::agent::{AgentEvent, Phone};
 use crate::storage::{self, Database};
@@ -206,7 +206,36 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, device_id: &str, message: PhoneMes
             let result = crate::remote::handle_command(app, device_id, &id, ts, action, proof.as_deref(), crate::remote::Path::Local);
             super::send_to(app, device_id, result);
         }
+        PhoneMessage::ModeSet { id, ts, mode, proof } => set_mode(app, device_id, &id, ts, mode, &proof),
     }
+}
+
+fn mode_message(mode: ApprovalMode, reply_to: Option<&str>) -> PcMessage {
+    let (id, ts) = base();
+    PcMessage::ModeConfig { id, ts, mode, reply_to: reply_to.map(str::to_string) }
+}
+
+/// SECURITY: a phone's approval mode changes only with a proof from that device's
+/// biometric-locked key for exactly this mode in exactly this message. Replays can't
+/// happen: the session refuses repeated frames, and the relay carries only power commands.
+fn set_mode<R: Runtime>(app: &AppHandle<R>, device_id: &str, message_id: &str, ts: u64, mode: ApprovalMode, proof: &str) {
+    let valid = super::device_approval_key(device_id).is_some_and(|key| super::crypto::verify_mode(&key, message_id, mode.as_str(), ts, proof));
+    if !valid {
+        return error_to(app, device_id, ErrorCode::BadProof, "The mode change couldn't be verified", Some(message_id));
+    }
+    if let Err(error) = super::set_phone_mode(app, device_id, mode) {
+        return error_to(app, device_id, ErrorCode::Invalid, &error, Some(message_id));
+    }
+    // Decided 2026-11-08: the PC shows when a phone changes something.
+    let name = super::device_for_session(app, device_id).map(|(_, name)| name).unwrap_or_else(|| "A phone".into());
+    let said = match mode {
+        ApprovalMode::Manual => "asks for every change again",
+        ApprovalMode::Balanced => "now asks only before sending, deleting, ending, typing or shutting down",
+        ApprovalMode::Auto => "now lets NOVA act without asking (PowerShell, shutdown and restart are still asked)",
+    };
+    crate::assistant::notify(app, "NOVA Companion", &format!("{name} {said}."));
+    super::send_to(app, device_id, mode_message(mode, Some(message_id)));
+    super::changed(app);
 }
 
 fn create<R: Runtime>(app: &AppHandle<R>, device_id: &str, id: String, text: String, want_screenshot: bool, schedule: Schedule) {
@@ -344,6 +373,8 @@ pub fn on_connect<R: Runtime>(app: &AppHandle<R>, device_id: &str) {
     }
     // How the phone reaches this PC from outside and wakes it; old apps ignore it.
     super::send_to(app, device_id, crate::remote::config_message(app));
+    // Its approval mode as this PC keeps it (1.13.4); old apps ignore it too.
+    super::send_to(app, device_id, mode_message(super::phone_mode(app, device_id), None));
 }
 
 /// The device was revoked: its approvals end and its running task stops.
@@ -459,10 +490,11 @@ async fn run_job<R: Runtime>(app: &AppHandle<R>, job: Job) -> bool {
     };
     // The phone accepts at most 2000 characters here (parse.ts).
     let error: Option<String> = error.map(|e| e.chars().take(2000).collect());
-    let screenshot = if job.want_screenshot && state == TaskState::Done { screenshot(app).await } else { None };
+    let mut shots = if job.want_screenshot && state == TaskState::Done { screenshots(app).await } else { Vec::new() };
+    let screenshot = (!shots.is_empty()).then(|| shots.remove(0));
     set_state(app, &job.id, state, Some(error.as_deref().unwrap_or(&text)));
     let (id, ts) = base();
-    let result = PcMessage::TaskResult { id, ts, task_id: job.id.clone(), ok: state == TaskState::Done, text: text.clone(), screenshot, error: error.clone() };
+    let result = PcMessage::TaskResult { id, ts, task_id: job.id.clone(), ok: state == TaskState::Done, text: text.clone(), screenshot, error: error.clone(), more_screenshots: shots };
     let delivered = super::send_to(app, &job.device_id, result);
     if !delivered {
         let (kind, summary) = match state {
@@ -519,17 +551,49 @@ fn shots_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join("companion").join("shots"))
 }
 
-/// The whole first screen, for the phone. Kept on disk only if the user turned that on.
-async fn screenshot<R: Runtime>(app: &AppHandle<R>) -> Option<protocol::Screenshot> {
+/// How large a screenshot for the phone is, at most: sharp enough to read text once zoomed
+/// in, the size of a Full HD display. A very busy picture is taken again smaller.
+const PHONE_EDGES: [u32; 2] = [1920, 1280];
+/// All screenshots of one answer together, at most (base64 characters).
+const MOST_SCREENSHOT_CHARS: usize = 12_000_000;
+
+/// Every display, the main one first (1.13.4; before, only the first display), for the
+/// phone. Kept on disk only if the user turned that on.
+async fn screenshots<R: Runtime>(app: &AppHandle<R>) -> Vec<protocol::Screenshot> {
     let handle = app.clone();
-    let shot = tauri::async_runtime::spawn_blocking(move || crate::capture::capture(&handle, &crate::capture::Target::Screen { index: 0 })).await.ok()?.ok()?;
+    let shots = tauri::async_runtime::spawn_blocking(move || {
+        let mut shots = Vec::new();
+        let mut total = 0;
+        for (x, y, width, height) in crate::capture::display_rects_main_first(&handle).into_iter().take(1 + protocol::MAX_MORE_SCREENSHOTS) {
+            let shot = PHONE_EDGES
+                .iter()
+                .filter_map(|edge| crate::capture::capture_for_person(&handle, x, y, width, height, *edge).ok())
+                .find(|shot| shot.png_base64.len() <= protocol::MAX_SCREENSHOT_CHARS);
+            let Some(shot) = shot else { continue };
+            total += shot.png_base64.len();
+            if !shots.is_empty() && total > MOST_SCREENSHOT_CHARS {
+                break;
+            }
+            shots.push(shot);
+        }
+        shots
+    })
+    .await
+    .unwrap_or_default();
     if super::config(app).keep_screenshots {
         use base64::Engine;
-        if let (Some(dir), Ok(png)) = (shots_dir(app), base64::engine::general_purpose::STANDARD.decode(&shot.png_base64)) {
-            let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{}.png", storage::now_millis())), png));
+        if let Some(dir) = shots_dir(app) {
+            let _ = std::fs::create_dir_all(&dir);
+            let now = storage::now_millis();
+            for (i, shot) in shots.iter().enumerate() {
+                if let Ok(png) = base64::engine::general_purpose::STANDARD.decode(&shot.png_base64) {
+                    let name = if i == 0 { format!("{now}.png") } else { format!("{now}-{}.png", i + 1) };
+                    let _ = std::fs::write(dir.join(name), png);
+                }
+            }
         }
     }
-    Some(protocol::Screenshot { mime: "image/png".into(), width: shot.width, height: shot.height, data: shot.png_base64 })
+    shots.into_iter().map(|shot| protocol::Screenshot { mime: "image/png".into(), width: shot.width, height: shot.height, data: shot.png_base64 }).collect()
 }
 
 /// Deletes kept screenshots older than `older_than`, or all of them.

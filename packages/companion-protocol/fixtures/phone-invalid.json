@@ -21,5 +21,8 @@
   null,
   { "type": "power.command", "id": "pw-5", "ts": 1, "action": "format" },
   { "type": "power.command", "id": "pw-6", "ts": 1, "action": "shutdown", "proof": "short" },
-  { "type": "power.command", "id": "pw-7", "ts": 1 }
+  { "type": "power.command", "id": "pw-7", "ts": 1 },
+  { "type": "mode.set", "id": "md-3", "ts": 1, "mode": "auto" },
+  { "type": "mode.set", "id": "md-4", "ts": 1, "mode": "yolo", "proof": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+  { "type": "mode.set", "id": "md-5", "ts": 1, "mode": "balanced", "proof": "short" }
 ]

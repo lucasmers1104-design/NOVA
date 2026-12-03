@@ -2,7 +2,7 @@
 // (logic.test.ts). Nothing here touches React Native, Expo or the network.
 
 import { type AppRelease, isNewerVersion } from "@nova/companion-protocol/app";
-import type { ErrorMessage, PhoneMessage, TaskCreate, TaskState, TaskSummary } from "@nova/companion-protocol";
+import type { ErrorMessage, PhoneMessage, Screenshot, TaskCreate, TaskState, TaskSummary } from "@nova/companion-protocol";
 import { MAX_TASK_CHARS } from "@nova/companion-protocol";
 import { type ChatEntry, scheduleText } from "@nova/companion-protocol/state";
 
@@ -158,18 +158,29 @@ export function reconcileChat(chat: ChatEntry[], tasks: readonly TaskSummary[]):
   return changed ? next : chat;
 }
 
-/** Keeps the pictures of the newest `keep` answers; a screenshot is up to 4 MB of base64. */
+/** Which display a picture shows, in the order the PC sends them (the main one first). */
+export function displayName(index: number, count: number): string {
+  if (count < 2) return "Dein Bildschirm";
+  return index === 0 ? "Hauptbildschirm" : `Bildschirm ${index + 1}`;
+}
+
+/** Every screenshot of an answer: the main display first, then the others. */
+export function screenshotsOf(entry: ChatEntry): Screenshot[] {
+  return entry.screenshot ? [entry.screenshot, ...(entry.moreScreenshots ?? [])] : (entry.moreScreenshots ?? []);
+}
+
+/** Keeps the pictures of the newest `keep` answers; a screenshot is up to 6 MB of base64. */
 export function trimScreenshots(chat: ChatEntry[], keep: number): ChatEntry[] {
   let left = keep;
   let changed = false;
   const next = [...chat];
   for (let i = next.length - 1; i >= 0; i--) {
     const entry = next[i]!;
-    if (!entry.screenshot) continue;
+    if (!screenshotsOf(entry).length) continue;
     if (left > 0) {
       left--;
     } else {
-      next[i] = { ...entry, screenshot: null };
+      next[i] = { ...entry, screenshot: null, moreScreenshots: [] };
       changed = true;
     }
   }

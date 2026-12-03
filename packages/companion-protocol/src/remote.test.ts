@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/crypto.json";
 import { b64, keyPair, unb64, utf8 } from "./crypto";
-import { openBox, phoneAuthorization, powerProof, remoteKeys, sealBox } from "./remote";
+import { modeProof, openBox, phoneAuthorization, powerProof, remoteKeys, sealBox } from "./remote";
 
 const input = (name: keyof typeof fixture.inputs) => unb64(fixture.inputs[name]);
 
@@ -43,6 +43,13 @@ describe("remote control crypto", () => {
     const { id, action, ts } = fixture.command;
     expect(powerProof(input("approvalKey"), id, action as "shutdown", ts)).toBe(fixture.expected.powerProof);
     expect(powerProof(input("approvalKey"), id, "restart", ts)).not.toBe(fixture.expected.powerProof);
+  });
+
+  it("proves a mode change like the PC checks it", () => {
+    const { id, mode, ts } = fixture.modeChange;
+    expect(modeProof(input("approvalKey"), id, mode as "auto", ts)).toBe(fixture.expected.modeProof);
+    expect(modeProof(input("approvalKey"), id, "manual", ts)).not.toBe(fixture.expected.modeProof);
+    expect(modeProof(input("approvalKey"), id, "auto", ts + 1)).not.toBe(fixture.expected.modeProof);
   });
 
   it("builds the relay header", () => {

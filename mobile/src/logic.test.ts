@@ -5,6 +5,7 @@ import {
   appendDictation,
   clockOffset,
   daySummary,
+  displayName,
   dueForwards,
   errorText,
   localDay,
@@ -15,6 +16,7 @@ import {
   reconcileChat,
   rememberApp,
   retryDelay,
+  screenshotsOf,
   safeSlice,
   taskRows,
   taskText,
@@ -155,6 +157,18 @@ describe("chat", () => {
     const next = trimScreenshots(chat, 2);
     expect(next.map((e) => Boolean(e.screenshot))).toEqual([false, false, true, true]);
     expect(trimScreenshots(next, 2)).toBe(next);
+  });
+
+  it("keeps every display of an answer together, the main one first", () => {
+    const shot = (width: number) => ({ mime: "image/png" as const, width, height: 1, data: "AA==" });
+    const both = entry("t1", "nova", "done", { screenshot: shot(1), moreScreenshots: [shot(2)] });
+    expect(screenshotsOf(both).map((s) => s.width)).toEqual([1, 2]);
+    expect(screenshotsOf(entry("t2", "nova", "done"))).toEqual([]);
+    const chat = [both, entry("t3", "nova", "done", { screenshot: shot(3) })];
+    const trimmed = trimScreenshots(chat, 1);
+    expect(screenshotsOf(trimmed[0]!)).toEqual([]);
+    expect(screenshotsOf(trimmed[1]!)).toHaveLength(1);
+    expect([displayName(0, 1), displayName(0, 2), displayName(1, 2)]).toEqual(["Dein Bildschirm", "Hauptbildschirm", "Bildschirm 2"]);
   });
 });
 

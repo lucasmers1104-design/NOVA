@@ -24,8 +24,11 @@ const PROTECTED: &[&str] = &[
     "system", "registry", "secure system", "memory compression", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "dwm", "fontdrvhost", "sihost", "ctfmon",
     "msmpeng", "nissrv", "securityhealthservice", "mssense", "nova", "nova-phonemize", "msedgewebview2", "applicationframehost",
 ];
-/// Typing into these runs commands, which NOVA AI must not do.
-const NO_INPUT: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "regedit", "mmc", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh"];
+/// Terminals and command lines: what is typed there runs. Allowed since 1.13.4 (decided
+/// 2026-12-03), shown with the exact text and asked as a high risk (agent/mod.rs).
+const TERMINALS: &[&str] = &["cmd", "powershell", "powershell_ise", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "bash", "wsl", "wslhost", "mintty", "python", "pythonw", "py", "node", "ssh"];
+/// Typing or clicking into these changes Windows itself, which NOVA AI must not do.
+const NO_INPUT: &[&str] = &["regedit", "mmc"];
 
 /// "Opera.EXE" → "opera".
 pub fn stem(process: &str) -> String {
@@ -273,8 +276,31 @@ fn window_by_title<'a>(windows: &'a [WindowInfo], wanted: &str) -> Result<Option
     Ok(Some(first))
 }
 
+fn is_process(process_label: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| process_label.ends_with(&format!("({name})")))
+}
+
 pub fn accepts_input(process_label: &str) -> bool {
-    !NO_INPUT.iter().any(|name| process_label.ends_with(&format!("({name})")))
+    !is_process(process_label, NO_INPUT)
+}
+
+/// A terminal or command line: Enter runs what was typed.
+pub fn is_terminal(process_label: &str) -> bool {
+    is_process(process_label, TERMINALS)
+}
+
+/// File Explorer, whose address bar runs what is typed into it.
+pub fn is_explorer(process_label: &str) -> bool {
+    is_process(process_label, &["explorer"])
+}
+
+/// A terminal window's title is its front tab's. `title` (now) still names the tab in
+/// `picked` (a label from `pick_window`)? Marks and spinners in front, like Claude Code's
+/// "✳" or "⠐", don't count; the label keeps at most 60 characters of the title.
+pub fn same_tab(title: &str, picked: &str) -> bool {
+    let picked = picked.rsplit_once(" (").map_or(picked, |(title, _)| title);
+    let core = |title: &str| title.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().chars().take(40).collect::<String>();
+    !core(title).is_empty() && core(title) == core(picked)
 }
 
 /// Games with anti-cheat: simulated keys can look like a cheat and get an account banned.
@@ -553,6 +579,13 @@ mod win {
         targets.len()
     }
 
+    fn window_title(window: HWND) -> String {
+        let mut buffer = [0u16; 256];
+        // SAFETY: a plain query; a window that has gone away gives an empty title.
+        let len = unsafe { GetWindowTextW(window, &mut buffer) };
+        String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+    }
+
     /// The window is still there and still belongs to the same program.
     fn check(target: &Target) -> Result<HWND, String> {
         let window = handle(target.hwnd);
@@ -663,6 +696,10 @@ mod win {
         bring_to_front(window)?;
         // The app needs a moment before it takes keys.
         std::thread::sleep(Duration::from_millis(120));
+        // SECURITY: a terminal window holds several tabs (Windows Terminal); what is typed
+        // goes to the tab in front, so that must still be the one NOVA picked.
+        let terminal = super::is_terminal(&target.label);
+        let other_tab = || terminal && !super::same_tab(&window_title(window), &target.label);
         let mut sent = 0;
         for _ in 0..repeat {
             for combo in combos {
@@ -673,6 +710,9 @@ mod win {
                 if !is_foreground(window) {
                     return Err(format!("Stopped after {sent} key press(es): another window came to the front"));
                 }
+                if other_tab() {
+                    return Err(format!("Stopped after {sent} key press(es): another tab came to the front in {}", target.label));
+                }
                 send(&combo_events(combo))?;
                 sent += 1;
                 std::thread::sleep(Duration::from_millis(70));
@@ -681,6 +721,9 @@ mod win {
         if let Some(text) = text {
             if !is_foreground(window) {
                 return Err("Stopped before typing: another window came to the front".into());
+            }
+            if other_tab() {
+                return Err(format!("Stopped before typing: another tab is in front in {}", target.label));
             }
             let events: Vec<INPUT> = text
                 .encode_utf16()
@@ -1103,10 +1146,28 @@ mod tests {
     }
 
     #[test]
-    fn terminals_take_no_input() {
-        assert!(!accepts_input("Administrator: cmd (cmd)"));
-        assert!(!accepts_input("Windows PowerShell (powershell)"));
+    fn terminals_take_input_and_windows_own_consoles_dont() {
+        assert!(accepts_input("Administrator: cmd (cmd)"));
+        assert!(accepts_input("✳ Claude Code (windowsterminal)"));
         assert!(accepts_input("YouTube – Opera (opera)"));
+        assert!(!accepts_input("Registrierungs-Editor (regedit)"));
+        assert!(!accepts_input("Computerverwaltung (mmc)"));
+        assert!(is_terminal("Windows PowerShell (powershell)"));
+        assert!(is_terminal("✳ Claude Code (windowsterminal)"));
+        assert!(!is_terminal("YouTube – Opera (opera)"));
+        assert!(is_explorer("Downloads (explorer)"));
+        assert!(!is_explorer("Explorer-Tipps – Opera (opera)"));
+    }
+
+    #[test]
+    fn a_terminal_tab_is_recognized_through_its_spinner() {
+        let picked = "✳ BOOT - Dino Assets (windowsterminal)";
+        assert!(same_tab("✳ BOOT - Dino Assets", picked));
+        assert!(same_tab("⠐ BOOT - Dino Assets", picked));
+        assert!(!same_tab("Windows PowerShell", picked));
+        assert!(!same_tab("", picked));
+        let long = "a".repeat(80);
+        assert!(same_tab(&long, &format!("{} (windowsterminal)", &long[..60])));
     }
 
     #[test]
@@ -1232,5 +1293,52 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(end_processes("ping", &[background.id()], false).unwrap().contains("ended"));
         assert!(background.wait().is_ok());
+    }
+
+    /// Against the real desktop (1.13.4): a console window of its own gets a command typed
+    /// and sent with Enter, as for "schreib im Terminal …"; the command leaves a file behind
+    /// and closes its window. conhost.exe keeps it out of Windows Terminal, whose window may
+    /// hold the user's own tabs. Takes over the keyboard for a moment, so only by hand:
+    /// `cargo test -- --ignored types_into_a_real_terminal`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn types_into_a_real_terminal() {
+        let title = format!("NOVA-Terminal-Test-{}", std::process::id());
+        let proof = std::env::temp_dir().join(format!("{title}.txt"));
+        let _ = std::fs::remove_file(&proof);
+        // `start` gives it a console of its own instead of this test's redirected one; its
+        // first quoted argument is the window title.
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd.exe").raw_arg(format!("/c start \"{title}\" conhost.exe cmd.exe /k title {title}")).status().unwrap();
+        let started = Instant::now();
+        let target = loop {
+            match pick_window(&windows(), &title) {
+                Ok(target) => break target,
+                Err(why) if started.elapsed() > Duration::from_secs(10) => panic!("the console didn't open: {why}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        };
+        eprintln!("console window: {}", target.label);
+        let own = target.label.ends_with("(conhost)") || target.label.ends_with("(cmd)") || target.label.ends_with("(openconsole)");
+        assert!(own, "{} isn't a console of its own; not typing there", target.label);
+        assert!(is_terminal(&target.label), "{} counts as a terminal", target.label);
+        std::thread::sleep(Duration::from_millis(500));
+        let typed = send_input(&target, &[], 1, Some(&format!("echo NOVA war hier> \"{}\" & exit", proof.display())))
+            .and_then(|_| send_input(&target, &[parse_combo("enter").unwrap()], 1, None));
+        let written = Instant::now();
+        while typed.is_ok() && !proof.exists() && written.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let content = std::fs::read_to_string(&proof).unwrap_or_default();
+        let _ = std::fs::remove_file(&proof);
+        if typed.is_err() || content.is_empty() {
+            // Only this test's own console window.
+            let _ = std::process::Command::new("taskkill").args(["/PID", &target.pid.to_string(), "/T", "/F"]).status();
+        }
+        if let Err(why) = &typed {
+            panic!("typing failed: {why}");
+        }
+        assert_eq!(content.trim(), "NOVA war hier", "the command ran");
     }
 }

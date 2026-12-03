@@ -1043,6 +1043,10 @@ pub fn on_panel_destroyed<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    // The plugin isn't there in tests with the mock runtime; `notification()` would panic.
+    if app.try_state::<tauri_plugin_notification::Notification<R>>().is_none() {
+        return;
+    }
     let _ = app.notification().builder().title(title).body(body).show();
 }
 

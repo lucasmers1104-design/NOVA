@@ -54,6 +54,7 @@ const remoteNonce = fill(9, 12);
 const remoteAad = (direction) => utf8(`nova-remote v1|${deviceId}|${direction}`);
 const remoteBox = (key, direction) => b64(concat(remoteNonce, gcm(key, remoteNonce, remoteAad(direction)).encrypt(utf8(plaintext))));
 const command = { id: "c-1", action: "shutdown", ts: 1762600000000 };
+const modeChange = { id: "m-1", mode: "auto", ts: 1762600000000 };
 
 const fixture = {
   inputs: Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, b64(v)])),
@@ -62,6 +63,7 @@ const fixture = {
   expiresAt,
   plaintext,
   command,
+  modeChange,
   remoteNonce: b64(remoteNonce),
   expected: {
     devicePub: b64(pub(inputs.deviceStatic)),
@@ -82,6 +84,7 @@ const fixture = {
     remoteBoxUp: remoteBox(remote.slice(0, 32), "up"),
     remoteBoxDown: remoteBox(remote.slice(32, 64), "down"),
     powerProof: b64(hmac(sha256, inputs.approvalKey, utf8(`${command.id}|power|${command.action}|${command.ts}`))),
+    modeProof: b64(hmac(sha256, inputs.approvalKey, utf8(`${modeChange.id}|mode|${modeChange.mode}|${modeChange.ts}`))),
   },
 };
 writeFileSync(new URL("../fixtures/crypto.json", import.meta.url), JSON.stringify(fixture, null, 2) + "\n");

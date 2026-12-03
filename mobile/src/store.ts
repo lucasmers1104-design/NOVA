@@ -3,10 +3,11 @@
 
 import { CompanionError, Connection, type Identity, newId, pairWithPc, type PairResult, type SocketFactory, type SocketLike } from "@nova/companion-protocol/client";
 import { approvalProof } from "@nova/companion-protocol/crypto";
-import type { ApprovalRequest, PairingCode, PcMessage, PhoneMessage, PowerCommand, PowerResult, Schedule, TaskCreate } from "@nova/companion-protocol";
+import type { ApprovalMode, ApprovalRequest, PairingCode, PcMessage, PhoneMessage, PowerCommand, PowerResult, Schedule, TaskCreate } from "@nova/companion-protocol";
 import { parsePairingCode } from "@nova/companion-protocol";
 import { addTask, applyMessage, emptyState, noticeTitle } from "@nova/companion-protocol/state";
 import { parseHostInput } from "@nova/companion-protocol/app";
+import { modeProof } from "@nova/companion-protocol/remote";
 import * as LocalAuthentication from "expo-local-authentication";
 import { AppState, Platform } from "react-native";
 import { create } from "zustand";
@@ -17,7 +18,7 @@ import { clockOffset, dueForwards, errorText, mergeHosts, pruneHidden, queueForw
 import { notify } from "./notify";
 import { applyPhoneSettings, callSnapshot, DEFAULT_PHONE_SETTINGS, handleCallAction, loadPhoneSettings, type PhoneSettings, savePhoneSettings, startPhoneBridge } from "./phone";
 import { remoteFrom, type SavedRemote } from "./remote-logic";
-import { approvalKey, forgetPc, identity, loadClockOffset, loadPc, loadRemote, loadState, type PairedPc, saveClockOffset, savePc, saveRemote, type SavedState, saveKeys, saveState } from "./storage";
+import { approvalKey, forgetPc, identity, loadClockOffset, loadMode, loadPc, loadRemote, loadState, type PairedPc, saveClockOffset, saveMode, savePc, saveRemote, type SavedState, saveKeys, saveState } from "./storage";
 import { toast } from "./toast";
 import { useUpdates } from "./updates";
 
@@ -38,6 +39,8 @@ interface Store extends SavedState {
   pairingPending: boolean;
   /** How to reach the PC for remote control (NOVA 1.12.2+); kept while the PC is off. `null`: the PC never said. */
   remote: SavedRemote | null;
+  /** How NOVA asks before acting on this phone's tasks, as the PC keeps it (NOVA 1.13.4+). `null`: the PC never said. */
+  mode: ApprovalMode | null;
   init(): Promise<void>;
   setSettings(patch: Partial<PhoneSettings>): Promise<void>;
   /** Adds a PC address typed by hand; `false` if it isn't a local network address. */
@@ -64,6 +67,8 @@ interface Store extends SavedState {
   learnClock(pcTs: number): void;
   /** Sends a power command on the local connection; resolves with the PC's `power.result`. */
   sendPower(command: PowerCommand): Promise<PowerResult>;
+  /** Asks for the fingerprint, then changes the approval mode; resolves once the PC confirmed it. */
+  setMode(mode: ApprovalMode): Promise<void>;
   hideTask(taskId: string): void;
   unhideTask(taskId: string): void;
   forget(): Promise<void>;
@@ -76,6 +81,7 @@ const HEARTBEAT_MS = 30_000;
 const REPLY_MS = 10_000;
 const APPROVAL_REPLY_MS = 8000;
 const POWER_REPLY_MS = 10_000;
+const MODE_REPLY_MS = 8000;
 const REFRESH_MS = 2500;
 /** Screenshots kept in memory, newest first; each is up to 4 MB. */
 const KEEP_SCREENSHOTS = 4;
@@ -107,6 +113,17 @@ function settlePower(id: string, outcome: PowerResult | Error): boolean {
   if (!settle) return false;
   powerWaiters.delete(id);
   settle(outcome);
+  return true;
+}
+
+/** Mode changes waiting for the PC's `mode.config`, by message id. */
+const modeWaiters = new Map<string, (error: Error | null) => void>();
+
+function settleMode(id: string, error: Error | null): boolean {
+  const settle = modeWaiters.get(id);
+  if (!settle) return false;
+  modeWaiters.delete(id);
+  settle(error);
   return true;
 }
 
@@ -251,8 +268,16 @@ export const useCompanion = create<Store>((set, get) => {
       settlePower(message.replyTo, message);
       return;
     }
+    if (message.type === "mode.config") {
+      set({ mode: message.mode });
+      void saveMode(message.mode);
+      if (message.replyTo) settleMode(message.replyTo, null);
+      return;
+    }
     // A refused power command: the waiting screen says why, no toast on top.
     if (message.type === "error" && message.replyTo && settlePower(message.replyTo, new Error(errorText(message.code, message.message)))) return;
+    // A refused mode change: the settings screen says why.
+    if (message.type === "error" && message.replyTo && settleMode(message.replyTo, new Error(errorText(message.code, message.message)))) return;
     // The PC speaks English; the chat shows its refusals in the app's words.
     const shown = message.type === "error" ? { ...message, message: errorText(message.code, message.message) } : message;
     let next: Partial<Store> = applyMessage(get(), shown);
@@ -449,12 +474,13 @@ export const useCompanion = create<Store>((set, get) => {
     retryAt: null,
     pairingPending: false,
     remote: null,
+    mode: null,
 
     init() {
       starting ??= (async () => {
-        const [pc, state, settings, remote, offset] = await Promise.all([loadPc(), loadState(), loadPhoneSettings(), loadRemote(), loadClockOffset()]);
+        const [pc, state, settings, remote, offset, mode] = await Promise.all([loadPc(), loadState(), loadPhoneSettings(), loadRemote(), loadClockOffset(), loadMode()]);
         set({ clockOffset: offset });
-        set({ ...state, pc, settings, remote: pc ? remote : null, ready: true, link: pc ? "offline" : "unpaired" });
+        set({ ...state, pc, settings, remote: pc ? remote : null, mode: pc ? mode : null, ready: true, link: pc ? "offline" : "unpaired" });
         applySettings(settings);
         startPhoneBridge(forward, sawApp);
         AppState.addEventListener("change", (now) => {
@@ -542,8 +568,8 @@ export const useCompanion = create<Store>((set, get) => {
       connection?.close();
       announced.clear();
       waiting = [];
-      set({ ...emptyState, hiddenTasks: [], pc, link: "offline", pairingPending: false, latency: null, retryAt: null, remote: null });
-      await Promise.all([saveState(saved()), saveRemote(null)]);
+      set({ ...emptyState, hiddenTasks: [], pc, link: "offline", pairingPending: false, latency: null, retryAt: null, remote: null, mode: null });
+      await Promise.all([saveState(saved()), saveRemote(null), saveMode(null)]);
       failures = 0;
       void connect();
     },
@@ -655,6 +681,32 @@ export const useCompanion = create<Store>((set, get) => {
       });
     },
 
+    async setMode(mode) {
+      if (!connection?.open) throw new Error("Dein PC ist nicht erreichbar.");
+      // SECURITY: the key comes out of the Keystore only after the fingerprint or face check,
+      // and the PC accepts a mode only with its proof.
+      const result = await approvalKey();
+      if ("missing" in result) {
+        throw new Error(
+          result.missing === "lost"
+            ? "Der Schlüssel für Freigaben ist nicht mehr gültig, zum Beispiel weil sich die Fingerabdrücke auf deinem Handy geändert haben. Kopple dein Handy neu."
+            : "Abgebrochen. Der Modus bleibt, wie er war.",
+        );
+      }
+      const id = newId();
+      const ts = Date.now();
+      const confirmed = new Promise<Error | null>((resolve) => {
+        const timer = setTimeout(() => settleMode(id, new Error("Dein PC hat nicht rechtzeitig geantwortet.")), MODE_REPLY_MS);
+        modeWaiters.set(id, (error) => {
+          clearTimeout(timer);
+          resolve(error);
+        });
+      });
+      if (!transmit({ type: "mode.set", id, ts, mode, proof: modeProof(result.key, id, mode, ts) })) settleMode(id, new Error("Dein PC ist nicht erreichbar."));
+      const error = await confirmed;
+      if (error) throw error;
+    },
+
     hideTask(taskId) {
       if (get().hiddenTasks.includes(taskId)) return;
       set({ hiddenTasks: [...get().hiddenTasks, taskId] });
@@ -677,7 +729,7 @@ export const useCompanion = create<Store>((set, get) => {
       waiting = [];
       announced.clear();
       await forgetPc();
-      set({ ...emptyState, hiddenTasks: [], pc: null, link: "unpaired", latency: null, retryAt: null, pairingPending: false, remote: null });
+      set({ ...emptyState, hiddenTasks: [], pc: null, link: "unpaired", latency: null, retryAt: null, pairingPending: false, remote: null, mode: null });
     },
   };
 });

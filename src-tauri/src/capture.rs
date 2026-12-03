@@ -417,6 +417,15 @@ pub fn display_count<R: Runtime>(app: &AppHandle<R>) -> usize {
     displays(app).len()
 }
 
+/// Every display's rectangle in virtual-screen pixels, the main display first, then the
+/// others in their order: (x, y, width, height).
+pub fn display_rects_main_first<R: Runtime>(app: &AppHandle<R>) -> Vec<(i32, i32, i32, i32)> {
+    let mut all = displays(app);
+    // Stable: the others keep their order.
+    all.sort_by_key(|d| !d.primary);
+    all.iter().map(|d| (d.x, d.y, d.width as i32, d.height as i32)).collect()
+}
+
 /// The box around every display, in virtual-screen pixels: (x, y, width, height).
 fn bounds(all: &[Display]) -> Option<(i32, i32, i32, i32)> {
     let left = all.iter().map(|d| d.x).min()?;
@@ -488,16 +497,19 @@ pub fn capture<R: Runtime>(app: &AppHandle<R>, target: &Target) -> CommandResult
             (pixels, width, height, title, x, y)
         }
     };
-    finish(rgba, width, height, label, x, y, MAX_EDGE)
+    finish(rgba, width, height, label, x, y, MAX_EDGE, true)
 }
 
 /// Scales, encodes and remembers where the picture is on screen.
 #[cfg(windows)]
-fn finish(rgba: Vec<u8>, width: u32, height: u32, label: String, x: i32, y: i32, max_edge: u32) -> CommandResult<Screenshot> {
+/// `remember`: the model sees this picture, so its x/y map back through it.
+fn finish(rgba: Vec<u8>, width: u32, height: u32, label: String, x: i32, y: i32, max_edge: u32, remember_it: bool) -> CommandResult<Screenshot> {
     let (scaled, w, h) = downscale(&rgba, width, height, max_edge);
     let png = crate::shell::encode_png(w, h, &scaled)?;
     let geometry = Geometry { x, y, width, height, image_width: w, image_height: h };
-    remember(geometry);
+    if remember_it {
+        remember(geometry);
+    }
     Ok(Screenshot { label, png_base64: base64::engine::general_purpose::STANDARD.encode(png), width: w, height: h, geometry })
 }
 
@@ -509,11 +521,27 @@ pub fn capture_area<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, 
     win::exclude_from_capture(&own, true);
     let pixels = win::capture_rect(x, y, width, height);
     win::exclude_from_capture(&own, false);
-    finish(pixels?, width.max(0) as u32, height.max(0) as u32, label.to_string(), x, y, max_edge)
+    finish(pixels?, width.max(0) as u32, height.max(0) as u32, label.to_string(), x, y, max_edge, true)
 }
 
 #[cfg(not(windows))]
 pub fn capture_area<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i32, _height: i32, _label: &str, _max_edge: u32) -> CommandResult<Screenshot> {
+    Err("Screenshots require Windows".into())
+}
+
+/// A display for the user's eyes (the phone), not the model's: the model's last picture
+/// stays the one its x and y refer to. NOVA's own windows are left out.
+#[cfg(windows)]
+pub fn capture_for_person<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32, width: i32, height: i32, max_edge: u32) -> CommandResult<Screenshot> {
+    let own = own_windows(app);
+    win::exclude_from_capture(&own, true);
+    let pixels = win::capture_rect(x, y, width, height);
+    win::exclude_from_capture(&own, false);
+    finish(pixels?, width.max(0) as u32, height.max(0) as u32, String::new(), x, y, max_edge, false)
+}
+
+#[cfg(not(windows))]
+pub fn capture_for_person<R: Runtime>(_app: &AppHandle<R>, _x: i32, _y: i32, _width: i32, _height: i32, _max_edge: u32) -> CommandResult<Screenshot> {
     Err("Screenshots require Windows".into())
 }
 
