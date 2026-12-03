@@ -1,9 +1,9 @@
 {
-  "version": "1.3.1",
-  "versionCode": 5,
+  "version": "1.3.2",
+  "versionCode": 6,
   "url": "https://raw.githubusercontent.com/lucasmers1104-design/NOVA/main/releases/NOVA-Companion.apk",
-  "sha256": "2a3f151c817ae1186250f15ab81d742e2fe1a95809d343cd7b7ceb9710241159",
-  "size": 42858137,
-  "notes": "Hotfix: „Status aktualisieren“ in der PC-Fernsteuerung blieb bei „Prüfe …“ hängen und ließ sich danach nicht mehr nutzen. Außerdem findet „Nach Updates suchen“ neue Versionen jetzt sofort.",
-  "published": "2026-11-16"
+  "sha256": "809849d351048380b865fa19dbc69d25c020035a4020b457951cafb829139a95",
+  "size": 42878157,
+  "notes": "Freigaben: Wähle unter Einstellungen → Freigaben Manuell, Ausgewogen oder Auto (mit Fingerabdruck), damit NOVA nicht bei jedem Schritt fragt. NOVA tippt und schickt ab, auch in Terminals, und bedient Maus, Tastatur und Spiele für dich. Screenshots kommen von jedem Bildschirm, schärfer, und lassen sich antippen und mit zwei Fingern vergrößern. Braucht NOVA 1.13.4 am PC.",
+  "published": "2026-12-03"
 }
